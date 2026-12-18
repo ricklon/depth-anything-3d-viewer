@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: calibrate from a grid such as a cutting mat, measure height above a surface, and use inches or mm
 - Browser UI: measure heights above a grid from two pictures, without the depth model
 - Browser UI: find matching points in two pictures automatically, so one click measures a height
+- Browser UI: recognise the mat in new pictures, so the grid corners only need clicking once
 - Browser UI: correct a camera's focal length from one height measured by hand
 - Browser UI: give a plain spot the height of a measured point on the same surface
 - Browser UI: save a two-picture example, reopen it later and compare with heights measured by hand

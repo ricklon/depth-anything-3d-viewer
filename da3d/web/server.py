@@ -18,6 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import HTTPConnection
 
 from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
+from da3d.web.locate import locate_block
 from da3d.web.match import View, find_spots
 from da3d.web.protocol import encode_depth
 
@@ -156,6 +157,28 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
                     f"{count[1]} down, not {columns} and {rows}. Change the numbers and try again."
                 }
             return {"error": str(error)}
+
+    @app.post("/api/locate")
+    async def post_locate(request: Request) -> dict:
+        """Find a block of squares from the first posted picture in the second, or null."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 3 * MAX_MESSAGE_BYTES)
+        try:
+            data = json.loads(body)
+            known, picture = [_decode_frame(base64.b64decode(text)) for text in data["pictures"]]
+            corners = np.array(data["corners"], float).reshape(4, 2)
+            if not (corners >= 0).all() or not (corners < known.shape[1::-1]).all():
+                raise ValueError("The corners are outside the picture")
+            if cv2.contourArea(corners.astype(np.float32)) < 100:
+                raise ValueError("The corners do not form a block")
+            columns, rows = int(data["columns"]), int(data["rows"])
+            if not (1 <= columns <= MAX_SQUARES and 1 <= rows <= MAX_SQUARES):
+                raise ValueError("Too many squares")
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            raise HTTPException(400, "Malformed locate request") from error
+        found = await run_in_threadpool(locate_block, known, corners, columns, rows, picture)
+        return {"corners": None if found is None else found.tolist()}
 
     @app.post("/api/match")
     async def post_match(request: Request) -> dict:

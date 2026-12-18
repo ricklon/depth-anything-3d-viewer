@@ -207,7 +207,7 @@ async function sendFrame(session) {
   }
   try {
     const jpeg = await source.toJpeg();
-    if (run === session) session.socket.send(jpeg);
+    if (run === session && session.socket.readyState === WebSocket.OPEN) session.socket.send(jpeg);
   } catch (error) {
     if (run === session) fail(error.message);
   }

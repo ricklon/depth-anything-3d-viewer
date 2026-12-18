@@ -577,6 +577,64 @@ def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
     expect(message).to_contain_text("1 that used its height")
 
 
+def test_the_grid_is_recognised_in_new_pictures(page, tmp_path):
+    """After the corners are clicked once, new pictures need no clicks on the grid."""
+    # Print on the mat, so that it can be told from any other grid.
+    print_ = [(-0.08, -0.06, 0.04, 0), (0.14, 0.01, 0.03, 0), (0.0, 0.085, 0.035, 0), (0.09, -0.05, 0.03, 0)]
+    block = [(0.03, 0.082, 0.045, 0.03)]
+    shots = [
+        grid_picture(609, 12, 0.3, (640, 480), move=(0.04, 0), tops=print_),
+        grid_picture(609, 5, 0.31, (640, 480), move=(-0.04, 0.01), tops=print_),
+        grid_picture(609, 8, 0.32, (640, 480), move=(0.05, 0.01), tops=print_[:2] + print_[3:] + block),
+        grid_picture(609, 10, 0.3, (640, 480), move=(-0.03, 0), tops=print_[:2] + print_[3:] + block),
+    ]
+    for index, (picture, _) in enumerate(shots):
+        cv2.imwrite(str(tmp_path / f"{index}.png"), picture)
+    page.evaluate(
+        """localStorage.setItem('calibrations', JSON.stringify(Object.fromEntries([0, 1, 2, 3].map(
+            (i) => [`${i}.png`, { scale: 1, focal: 456.75, normal: [0, 0, 1] }]))))"""
+    )
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#measure")
+    page.click("#pair-open")
+    message = page.locator("#pair-message")
+
+    def take(index, shot):
+        page.set_input_files("#file", tmp_path / f"{shot}.png")
+        expect(page.locator("#stats")).to_contain_text("fps")
+        page.wait_for_timeout(300)
+        page.get_by_role("button", name=f"ake picture {index + 1}").click()
+
+    take(0, 0)
+    take(1, 1)
+    expect(message).to_contain_text("Picture 1: click")
+    place = """(svg, [x, y]) => {
+        const p = new DOMPoint(x + 0.5, y + 0.5).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+    }"""
+    page.fill("#pair-columns", "5")
+    page.fill("#pair-rows", "3")
+    for corner in shots[0][1][:4].tolist():
+        page.mouse.click(*page.locator(".pair-view svg").first.evaluate(place, corner))
+    expect(message).to_contain_text("Grids matched", timeout=20000)  # Picture 2 needed no clicks.
+
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#pair-open")
+    take(0, 2)
+    take(1, 3)
+    expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
+    expect(page.locator("#pair-columns")).to_have_value("5")
+    for index in range(2):
+        points = page.locator(".pair-view .block").nth(index).get_attribute("points")
+        corners = [[float(v) - 0.5 for v in point.split(",")] for point in points.split()]
+        assert corners == pytest.approx(shots[2 + index][1][:4], abs=2.5)
+
+    page.click("#pair-restart")
+    expect(message).to_contain_text("Picture 1: click")
+
+
 def test_a_known_height_corrects_the_focal_length(page, tmp_path):
     shots = save_speckled_example(tmp_path, focal=570)
     page.evaluate(

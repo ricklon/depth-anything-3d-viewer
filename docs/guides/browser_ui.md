@@ -109,6 +109,10 @@ the camera moves, and the grid turns that shift into a height.
    both; the others can be in any order. Every corner must be on bare grid, not on an object. Avoid
    a block with equal sides, because starting at the wrong corner cannot be detected.
 5. Enter the block's size and press **Match grids**.
+
+   The page remembers the last matched grid. If your mat has something to recognise, such as numbers
+   or a logo, it finds the same block in new pictures and steps 4 and 5 are done for you. Check that
+   the dashed block is on the same squares in both pictures. If not, press **Click corners again**.
 6. Coloured points appear where the page found the same spot in both pictures: blue is on the grid,
    red is the highest. In picture 1, click one, or any other corner or mark, to add its height.
 
@@ -146,8 +150,7 @@ With one camera that you move by hand:
 
 - Calibrate once from a known height. Do it again only if a known object reads more than 2 mm off.
 - Take two new pictures for every new arrangement, and fit as many objects as you can into each pair.
-- Slide the camera 100 to 150 mm sideways at the same height. Two marks on the desk, or a straight
-  edge to slide along, make this quick to repeat.
+- Slide the camera 100 to 150 mm sideways at about the same height. It need not return to the same spot.
 - Keep every object, and the same block of bare grid, in both pictures.
 - Include one object of known height as a check.
 - Put a pen cross on tape on plain surfaces.
@@ -155,7 +158,7 @@ With one camera that you move by hand:
 For frequent measuring, two fixed cameras about 100 mm apart would avoid moving anything. This works
 now by changing **Source** between pictures, after calibrating both cameras. Not built yet:
 
-- One button that takes both pictures and remembers the grid corners until a camera moves.
+- One button that takes both pictures.
 - Correcting the 3D view with measured points, so the model only fills in the shape between them.
 - Measuring the length and width of flat objects from one picture, using the grid.
 
@@ -171,7 +174,8 @@ Without metric depth, readings only compare near and far within one frame.
 
 The server only accepts connections from this computer and rejects requests from other websites.
 Frames go from your browser to the model and are not saved. **Save snapshot** and
-**Save example** download pictures through your browser. Measurements stay in the browser tab until you close it. The page loads nothing from the internet.
+**Save example** download pictures through your browser. To recognise your mat, this browser also keeps
+the last matched picture 1 in its own storage until you clear the site's data. Measurements stay in the browser tab until you close it. The page loads nothing from the internet.
 
 ## Limits
 

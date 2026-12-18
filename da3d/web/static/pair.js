@@ -19,6 +19,23 @@ function shape(tag, attributes, text = '') {
   return node;
 }
 
+const base64 = (canvas) => canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+
+/** Move rough corners to the exact grid crossings, so that errors do not build up when they are reused. */
+const onGrid = (corners, camera, square) => corners.map((corner) => {
+  const [x, y] = pointAtHeight(camera, corner, 0);
+  return project(camera, [Math.round(x / square) * square, Math.round(y / square) * square, 0]);
+});
+
+/** The last grid that was matched: { picture, corners, columns, rows, square }. */
+function rememberedGrid() {
+  try {
+    return JSON.parse(localStorage.getItem('knownGrid'));
+  } catch {
+    return null;
+  }
+}
+
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /** Put corners in order around their block, clockwise from the first one clicked. */
@@ -51,6 +68,8 @@ export class PairHeights {
     this.plain = null; // The pending point, if the server found nothing to match there.
     this.spots = []; // Places the server could match in both pictures.
     this.finding = false;
+    this.byHand = false; // The user is clicking corners, so do not fill them in.
+    this.locating = 0;
     this.notice = ''; // The result of calibrating, until the next point.
     this.nextId = 1;
     this.sides = [0, 1].map((index) => {
@@ -68,6 +87,7 @@ export class PairHeights {
     $('pair-form').addEventListener('input', () => this.#unmatch());
     $('pair-restart').onclick = () => {
       for (const view of this.views) if (view) view.clicks = [];
+      this.byHand = true;
       this.#unmatch();
     };
     $('pair-close').onclick = () => this.close();
@@ -122,6 +142,7 @@ export class PairHeights {
   #instruction() {
     const [first, second] = this.views;
     if (!first) return 'Put the objects on the grid, then take picture 1.';
+    if (this.locating) return 'Looking for the grid…';
     if (!second) return 'Without touching the objects, move the camera about 100 mm sideways and take picture 2. Or choose another camera.';
     for (const [index, view] of this.views.entries()) {
       if (view.clicks.length < 4) {
@@ -140,7 +161,7 @@ export class PairHeights {
     if (this.notice) return this.notice;
     if (this.finding) return 'Grids matched. Looking for points to measure…';
     return `Grids matched. The camera moved ${formatLength(distanceBetween(first.camera, second.camera), this.getUnit())}. `
-      + 'The grid is 0 mm. In picture 1, click a coloured point, or any corner or mark, to measure its height.';
+      + 'If the dashed block is not the same one in both pictures, press Click corners again. The grid is 0 mm. In picture 1, click a coloured point, or any corner or mark, to measure its height.';
   }
 
   #unmatch() {
@@ -162,7 +183,75 @@ export class PairHeights {
       return this.#message(error.message, true);
     }
     this.#show(index, { ...picture, clicks: [], camera: null });
+    this.byHand = false;
     this.#unmatch();
+    this.#locate();
+  }
+
+  /** Fill in corners by recognising the grid, then match. Leaves them to the user if it cannot. */
+  async #locate() {
+    let filled = false;
+    for (const [index, view] of this.views.entries()) {
+      const other = this.views[1 - index];
+      if (!view || view.clicks.length || this.byHand) continue;
+      const known = [];
+      // The other picture shows the same objects, so it is the easier one to recognise.
+      if (other?.clicks.length === 4) {
+        known.push({ picture: base64(other.canvas), corners: other.clicks, columns: 1, rows: 1, ...this.#counts() });
+      }
+      const remembered = rememberedGrid();
+      // Only if it is the same block as in the other picture.
+      if (remembered && (!other?.clicks.length || other.remembered)) known.push(remembered);
+      for (const grid of known) {
+        this.locating += 1;
+        this.refresh();
+        let corners = null;
+        try {
+          const response = await fetch('/api/locate', {
+            method: 'POST',
+            body: JSON.stringify({
+              pictures: [grid.picture, base64(view.canvas)], corners: grid.corners, columns: grid.columns, rows: grid.rows,
+            }),
+          });
+          if (response.ok) ({ corners } = await response.json());
+        } catch { /* The user can still click the corners. */ }
+        this.locating -= 1;
+        // The user may have retaken the picture or started clicking meanwhile.
+        if (this.views[index] !== view || view.clicks.length || this.byHand) return this.refresh();
+        if (!corners) continue;
+        view.clicks = corners;
+        view.remembered = grid === remembered;
+        filled = true;
+        if (grid.square) {
+          $('pair-columns').value = grid.columns;
+          $('pair-rows').value = grid.rows;
+          $('pair-square').value = this.#squareText(grid.square);
+        }
+        break;
+      }
+    }
+    this.refresh();
+    const { columns, rows } = this.#counts();
+    if (filled && columns && rows && !this.#ready && this.views.every((view) => view?.clicks.length === 4)) await this.#match();
+  }
+
+  #counts() {
+    const counts = {};
+    for (const name of ['columns', 'rows']) if ($(`pair-${name}`).validity.valid) counts[name] = Number($(`pair-${name}`).value);
+    return counts;
+  }
+
+  #squareText(square) {
+    const unit = this.getUnit();
+    return `${Number(toUnit(square, unit).toFixed(4))} ${unit}`;
+  }
+
+  #remember(square) {
+    const [{ canvas, clicks }] = this.views;
+    const grid = { picture: base64(canvas), corners: clicks, ...this.#counts(), square };
+    try {
+      localStorage.setItem('knownGrid', JSON.stringify(grid));
+    } catch { /* No room: the corners will have to be clicked next time. */ }
   }
 
   #show(index, view) {
@@ -197,10 +286,9 @@ export class PairHeights {
     }
     if (this.run !== run) return; // The user did something else meanwhile.
     const { views, points, columns, rows, square } = example;
-    const unit = this.getUnit();
     $('pair-columns').value = columns ?? '';
     $('pair-rows').value = rows ?? '';
-    $('pair-square').value = square ? `${Number(toUnit(square, unit).toFixed(4))} ${unit}` : '';
+    $('pair-square').value = square ? this.#squareText(square) : '';
     views.forEach((view, index) => this.#show(index, view));
     this.#unmatch();
     if (!columns || !rows || !square || views.some((view) => view.clicks.length < 4)) return;
@@ -237,7 +325,9 @@ export class PairHeights {
     if (!this.#ready) {
       if (view.clicks.length < 4) view.clicks.push(at);
       if (view.clicks.length === 4) view.clicks = aroundBlock(view.clicks);
-      return this.refresh();
+      this.refresh();
+      if (view.clicks.length === 4) this.#locate();
+      return;
     }
     if (index === 0) return event.shiftKey ? this.#matchByHand(at) : this.#measure(at);
     if (!this.pending) return this.#message('Click the point in picture 1 first.', true);
@@ -338,6 +428,8 @@ export class PairHeights {
     if (this.run !== run) return;
     $('pair-submit').disabled = false;
     if (error) return this.#message(error, true);
+    this.views.forEach((view, index) => { view.clicks = onGrid(view.clicks, replies[index].camera, square); });
+    this.#remember(square);
     this.#useCameras(replies);
   }
 
