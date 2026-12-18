@@ -1,10 +1,11 @@
 import torch
 import numpy as np
-import cv2
+
 from .base_estimator import BaseEstimator
+from .prediction import DepthPrediction, DepthSemantics
 from video_depth_anything.video_depth import VideoDepthAnything
 from video_depth_anything.video_depth_stream import VideoDepthAnything as VideoDepthAnythingStream
-from da3d.config import MODEL_CONFIGS
+from da3d.config import DEFAULT_TARGET_FPS, MODEL_CONFIGS
 
 class VDAEstimator(BaseEstimator):
     """Estimator for Video-Depth-Anything."""
@@ -14,6 +15,8 @@ class VDAEstimator(BaseEstimator):
         self.model = None
         self.streaming = streaming
         self.input_size = 518
+        self.target_fps = DEFAULT_TARGET_FPS
+        self.metric = False
 
     def load_model(self, model_config: dict) -> None:
         """
@@ -25,7 +28,9 @@ class VDAEstimator(BaseEstimator):
         encoder = model_config.get('encoder', 'vitl')
         checkpoint_path = model_config.get('checkpoint_path')
         metric = model_config.get('metric', True)
+        self.metric = metric
         self.input_size = model_config.get('input_size', 518)
+        self.target_fps = model_config.get('target_fps', DEFAULT_TARGET_FPS)
 
         # Get model specific configuration (features, out_channels)
         vda_config = MODEL_CONFIGS.get(encoder, {}).copy() # Copy to avoid modifying global config
@@ -40,11 +45,16 @@ class VDAEstimator(BaseEstimator):
             self.model = VideoDepthAnything(encoder=encoder, metric=metric, **vda_config)
 
         if checkpoint_path:
-            self.model.load_state_dict(torch.load(checkpoint_path, map_location='cpu'), strict=True)
+            state_dict = torch.load(
+                checkpoint_path,
+                map_location='cpu',
+                weights_only=True,
+            )
+            self.model.load_state_dict(state_dict, strict=True)
         
         self.model = self.model.to(self.device).eval()
 
-    def infer_depth(self, image: np.ndarray) -> tuple[np.ndarray, None]:
+    def infer_depth(self, image: np.ndarray) -> DepthPrediction:
         """
         Infer depth using VDA.
         
@@ -71,11 +81,16 @@ class VDAEstimator(BaseEstimator):
             else:
                 # For non-streaming, we use infer_video_depth which takes a list of frames
                 # Wrap single image in list
-                depths = self.model.infer_video_depth(
-                    [image], 
-                    input_size=self.input_size, 
-                    device=self.device
+                depths, _ = self.model.infer_video_depth(
+                    np.expand_dims(image, axis=0),
+                    self.target_fps,
+                    input_size=self.input_size,
+                    device=self.device,
                 )
                 depth = depths[0]
                 
-        return depth, None
+        return DepthPrediction(
+            depth=depth,
+            semantics=DepthSemantics.METRIC if self.metric else DepthSemantics.INVERSE,
+            valid_mask=np.isfinite(depth) & (depth > 0),
+        )

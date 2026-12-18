@@ -28,7 +28,8 @@ import time
 import threading
 from pathlib import Path
 
-# Video-Depth-Anything imports (from original repo - must be in PYTHONPATH)
+# Video-Depth-Anything imports from the original repo. The CLI entry point
+# adds vendor/Video-Depth-Anything or a sibling checkout to sys.path.
 from video_depth_anything.video_depth import VideoDepthAnything
 from video_depth_anything.video_depth_stream import VideoDepthAnything as VideoDepthAnythingStream
 from utils.dc_utils import read_video_frames, save_video
@@ -48,10 +49,13 @@ from da3d.config import (
     HQ_SOR_NEIGHBORS,
     HQ_SOR_STD_RATIO,
     DEFAULT_SOR_NEIGHBORS,
-    DEFAULT_SOR_STD_RATIO
+    DEFAULT_SOR_STD_RATIO,
+    apply_high_quality_preset,
 )
 from da3d.estimators.vda_estimator import VDAEstimator
 from da3d.estimators.da3_estimator import DA3Estimator
+from da3d.realtime import LatestInferenceWorker
+from da3d.video import encoder_safe_size
 
 def get_estimator(args, streaming=False):
     """Factory to get the correct estimator."""
@@ -62,9 +66,13 @@ def get_estimator(args, streaming=False):
     device = get_device(enable_mps_fallback=enable_mps_fallback)
 
     if model_type == 'da3':
-        # DA3 doesn't support streaming mode in the same way, so we just init the estimator
-        # We might need to map 'encoder' args if they differ
-        config = {'encoder': args.encoder} # DA3 uses 'encoder' arg too?
+        if args.encoder.lower().startswith('da3metric'):
+            args.metric = True
+        config = {
+            'encoder': args.encoder,
+            'metric': args.metric,
+            'input_size': args.input_size,
+        }
         estimator = DA3Estimator(device=device)
         estimator.load_model(config)
         return estimator
@@ -103,6 +111,16 @@ def get_device(enable_mps_fallback=True):
         return 'mps'
     else:
         return 'cpu'
+
+
+def report_high_quality_preset(args):
+    """Report settings after the high-quality preset has been applied."""
+    print("\n[INFO] High Quality Preset Enabled")
+    print(f"  - Resolution: {HQ_MAX_RES}p")
+    print(f"  - Input Size: {HQ_INPUT_SIZE}")
+    print(f"  - Subsample: {HQ_SUBSAMPLE}")
+    print("  - Metric Depth: Enabled")
+    print(f"  - SOR: Neighbors={HQ_SOR_NEIGHBORS}, Std Ratio={HQ_SOR_STD_RATIO}")
 
 
 def video_command(args):
@@ -156,6 +174,16 @@ def video_command(args):
 def process_video_batch(args, model, device):
     """Process video in batch mode."""
     frames, target_fps = read_video_frames(args.input, args.max_len, args.target_fps, args.max_res)
+    frame_height, frame_width = frames.shape[1:3]
+    safe_width, safe_height = encoder_safe_size(frame_width, frame_height)
+    if (safe_width, safe_height) != (frame_width, frame_height):
+        frames = np.stack(
+            [
+                cv2.resize(frame, (safe_width, safe_height))
+                for frame in frames
+            ],
+            axis=0,
+        )
     print(f"Loaded {len(frames)} frames at {target_fps} fps")
 
     depths, fps = model.infer_video_depth(frames, target_fps, input_size=args.input_size, device=device, fp32=args.fp32)
@@ -198,6 +226,7 @@ def process_video_streaming(args, model, device):
         scale = args.max_res / max(original_height, original_width)
         height = round(original_height * scale)
         width = round(original_width * scale)
+    width, height = encoder_safe_size(width, height)
 
     fps = original_fps if args.target_fps < 0 else args.target_fps
     stride = max(round(original_fps / fps), 1)
@@ -327,7 +356,8 @@ def webcam_command(args):
 
         # Infer depth
         with torch.no_grad():
-            depth, confidence = estimator.infer_depth(frame_rgb)
+            prediction = estimator.infer_depth(frame_rgb)
+            depth = prediction.depth
 
         # Debug: Print depth statistics on first few frames
         if frame_count < 3:
@@ -557,7 +587,8 @@ def screen_command(args):
 
         # Infer depth
         with torch.no_grad():
-            depth, confidence = estimator.infer_depth(frame_rgb)
+            prediction = estimator.infer_depth(frame_rgb)
+            depth = prediction.depth
 
         # Debug: Print depth statistics on first few frames
         if frame_count < 3:
@@ -788,7 +819,8 @@ def screen3d_command(args):
             display_frame = cv2.resize(frame_rgb, (new_w, new_h))
 
         # Infer depth
-        depth, confidence = estimator.infer_depth(display_frame)
+        prediction = estimator.infer_depth(display_frame)
+        depth = prediction.depth
 
 
         # Initialize projector on first frame
@@ -1065,11 +1097,13 @@ def view3d_command(args):
         if DEVICE == 'cpu':
             print("Warning: CUDA/MPS not available. Inference will be slow.")
             
-        estimator = get_estimator(args, streaming=False)
+        # A still image does not need VDA's temporal window and alignment pass.
+        estimator = get_estimator(args, streaming=True)
         
         # Run inference
         print("Running inference...")
-        depth, confidence = estimator.infer_depth(image)
+        prediction = estimator.infer_depth(image)
+        depth = prediction.depth
         
         # Save inferred depth temporarily or just pass it? 
         # DepthMeshViewer expects a path or numpy array?
@@ -1087,7 +1121,8 @@ def view3d_command(args):
         # If metric, we should save as .npy or .exr to preserve values.
         # If relative, PNG is fine.
         
-        if args.metric:
+        if prediction.is_metric:
+            args.metric = True
             depth_map = str(output_dir / f"{Path(args.image).stem}_depth.npy")
             np.save(depth_map, depth)
             print(f"Saved temporary metric depth to {depth_map}")
@@ -1100,8 +1135,13 @@ def view3d_command(args):
                 depth_norm = np.zeros_like(depth, dtype=np.uint8)
             cv2.imwrite(depth_map, depth_norm)
             print(f"Saved temporary depth to {depth_map}")
-            
-    print(f"Depth: {depth_map}")
+
+        depth_map = prediction
+
+    if hasattr(depth_map, 'semantics'):
+        print(f"Depth: inferred ({depth_map.semantics.value})")
+    else:
+        print(f"Depth: {depth_map}")
 
     if args.metric:
         print("Metric depth mode enabled")
@@ -1154,6 +1194,9 @@ def webcam3d_command(args):
     elif DEVICE == 'mps':
         print("Using Apple Metal Performance Shaders (MPS) acceleration.")
 
+    if apply_high_quality_preset(args):
+        report_high_quality_preset(args)
+
     # Load streaming model
     estimator = get_estimator(args, streaming=True)
 
@@ -1187,26 +1230,9 @@ def webcam3d_command(args):
     if args.camera_height > 0:
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.camera_height)
 
-    # Apply High Quality Preset if requested
-    if args.high_quality:
-        print("\n[INFO] High Quality Preset Enabled")
-        print(f"  - Resolution: {HQ_MAX_RES}p")
-        print(f"  - Input Size: {HQ_INPUT_SIZE} (High Detail)")
-        print(f"  - Subsample: {HQ_SUBSAMPLE}")
-        print("  - Metric Depth: Enabled")
-        print(f"  - SOR: Neighbors={HQ_SOR_NEIGHBORS}, Std Ratio={HQ_SOR_STD_RATIO}")
-        args.max_res = HQ_MAX_RES
-        args.input_size = HQ_INPUT_SIZE
-        args.subsample = HQ_SUBSAMPLE
-        args.metric = True
-        args.sor_neighbors = HQ_SOR_NEIGHBORS
-        args.sor_std_ratio = HQ_SOR_STD_RATIO
-        # Ensure focal lengths are set if not manually overridden
-        if args.focal_length_x == DEFAULT_FOCAL_LENGTH_X:
-             args.focal_length_x = DEFAULT_FOCAL_LENGTH_X # Keep default or adjust if needed
-
     # Initialize 3D viewer
     viewer_3d = None
+    inference_worker = LatestInferenceWorker(estimator)
     frame_count = 0
 
     print("\nWebcam 3D active. Close the 3D window to exit.")
@@ -1229,9 +1255,15 @@ def webcam3d_command(args):
                     new_h, new_w = int(h * scale), int(w * scale)
                     frame_rgb = cv2.resize(frame_rgb, (new_w, new_h))
 
-            # Infer depth
-            with torch.no_grad():
-                depth, confidence = estimator.infer_depth(frame_rgb)
+            inference_worker.submit(frame_rgb)
+            result = inference_worker.get_latest()
+            if result is None:
+                if viewer_3d is not None and viewer_3d.should_close():
+                    break
+                time.sleep(0.001)
+                continue
+            frame_rgb = result.image
+            prediction = result.prediction
 
             # Initialize viewer on first frame
             if viewer_3d is None:
@@ -1287,7 +1319,7 @@ def webcam3d_command(args):
                 print("Controls: [X] Capture and View with DA3, [Q] Quit")
 
             # Update 3D mesh
-            viewer_3d.update_mesh(frame_rgb, depth, invert_depth=args.invert_depth)
+            viewer_3d.update_mesh(frame_rgb, prediction, invert_depth=args.invert_depth)
 
             # Check if window closed
             if viewer_3d.should_close():
@@ -1300,6 +1332,7 @@ def webcam3d_command(args):
     except KeyboardInterrupt:
         print("\nInterrupted by user")
     finally:
+        inference_worker.close()
         cap.release()
         if viewer_3d:
             viewer_3d.close()
@@ -1331,6 +1364,9 @@ def screen3d_viewer_command(args):
     elif DEVICE == 'mps':
         print("Using Apple Metal Performance Shaders (MPS) acceleration.")
 
+    if apply_high_quality_preset(args):
+        report_high_quality_preset(args)
+
     checkpoint_name = 'metric_video_depth_anything' if args.metric else 'video_depth_anything'
     checkpoint_path = Path(args.checkpoints_dir) / f'{checkpoint_name}_{args.encoder}.pth'
 
@@ -1338,23 +1374,6 @@ def screen3d_viewer_command(args):
         print(f"Error: Checkpoint not found at {checkpoint_path}")
         print("Please download checkpoints using: bash get_weights.sh")
         sys.exit(1)
-
-    # Apply High Quality Preset if requested
-    if args.high_quality:
-        print("\n[INFO] High Quality Preset Enabled")
-        print("  - Resolution: 960p")
-        print("  - Subsample: 2")
-        print("  - Metric Depth: Enabled")
-        print("  - SOR: Neighbors=100, Std Ratio=0.5")
-        args.max_res = 960
-        args.subsample = 2
-        args.metric = True
-        args.sor_neighbors = 100
-        args.sor_std_ratio = 0.5
-        # Ensure focal lengths are set if not manually overridden
-        if args.focal_length_x == 470.4: # Default value
-             args.focal_length_x = 470.4 # Keep default or adjust if needed
-
 
     # Load streaming model
     estimator = get_estimator(args, streaming=True)
@@ -1380,6 +1399,7 @@ def screen3d_viewer_command(args):
 
     # Initialize 3D viewer
     viewer_3d = None
+    inference_worker = None
     frame_count = 0
     target_frame_time = 1.0 / args.fps
 
@@ -1428,7 +1448,8 @@ def screen3d_viewer_command(args):
                 
             # Infer
             with torch.no_grad():
-                depth, _ = estimator.infer_depth(frame_rgb)
+                prediction = estimator.infer_depth(frame_rgb)
+                depth = prediction.depth
                 
             # FPS Limit
             loop_elapsed = time.time() - loop_start
@@ -1445,6 +1466,7 @@ def screen3d_viewer_command(args):
         return
 
     print("\nScreen 3D capture active. Close the 3D window to exit.")
+    inference_worker = LatestInferenceWorker(estimator)
 
     try:
         while True:
@@ -1462,9 +1484,17 @@ def screen3d_viewer_command(args):
                 new_h, new_w = int(h * scale), int(w * scale)
                 frame_rgb = cv2.resize(frame_rgb, (new_w, new_h))
 
-            # Infer depth
-            with torch.no_grad():
-                depth, confidence = estimator.infer_depth(frame_rgb)
+            inference_worker.submit(frame_rgb)
+            result = inference_worker.get_latest()
+            if result is None:
+                if viewer_3d is not None and viewer_3d.should_close():
+                    break
+                loop_elapsed = time.time() - loop_start
+                if loop_elapsed < target_frame_time:
+                    time.sleep(target_frame_time - loop_elapsed)
+                continue
+            frame_rgb = result.image
+            prediction = result.prediction
 
             # Initialize viewer on first frame
             if viewer_3d is None:
@@ -1520,7 +1550,7 @@ def screen3d_viewer_command(args):
                 print("Controls: [X] Capture and View with DA3, [Q] Quit")
 
             # Update 3D mesh
-            viewer_3d.update_mesh(frame_rgb, depth, invert_depth=args.invert_depth)
+            viewer_3d.update_mesh(frame_rgb, prediction, invert_depth=args.invert_depth)
 
             # Check if window closed
             if viewer_3d.should_close():
@@ -1538,8 +1568,10 @@ def screen3d_viewer_command(args):
     except KeyboardInterrupt:
         print("\nInterrupted by user")
     finally:
+        inference_worker.close()
         if viewer_3d:
             viewer_3d.close()
+        sct.close()
 
     print("Screen 3D capture session ended.")
 
@@ -1764,8 +1796,8 @@ Examples:
                               help='Principal point X in pixels (default: image center)')
     view3d_parser.add_argument('--principal-point-y', type=float, default=None,
                               help='Principal point Y in pixels (default: image center)')
-    view3d_parser.add_argument('--metric-depth-scale', type=float, default=0.01,
-                              help='Scale factor for metric depth values (default: 0.01, try 0.001-0.1 if depth range seems wrong)')
+    view3d_parser.add_argument('--metric-depth-scale', type=float, default=1.0,
+                              help='Scale factor applied to metric depth values in meters (default: 1.0)')
     view3d_parser.set_defaults(func=view3d_command)
 
     # Webcam3D command
@@ -1811,7 +1843,7 @@ Examples:
     webcam3d_parser.add_argument('--principal-point-y', type=float, default=None,
                                 help='Principal point Y in pixels (default: image center)')
     webcam3d_parser.add_argument('--metric-depth-scale', type=float, default=1.0,
-                                help='Scale factor for metric depth values (default: 1.0, assumes 1/depth output)')
+                                help='Scale factor applied to metric depth values in meters (default: 1.0)')
     webcam3d_parser.add_argument('--sor-neighbors', type=int, default=50,
                                 help='Number of neighbors for Statistical Outlier Removal (default: 50)')
     webcam3d_parser.add_argument('--sor-std-ratio', type=float, default=1.0,
@@ -1867,14 +1899,14 @@ Examples:
                                        help='Principal point X in pixels (default: image center)')
     screen3d_viewer_parser.add_argument('--principal-point-y', type=float, default=None,
                                        help='Principal point Y in pixels (default: image center)')
-    screen3d_viewer_parser.add_argument('--metric-depth-scale', type=float, default=0.005,
-                                       help='Scale factor for metric depth values (default: 0.005, adjusted for typical webcam)')
+    screen3d_viewer_parser.add_argument('--metric-depth-scale', type=float, default=1.0,
+                                       help='Scale factor applied to metric depth values in meters (default: 1.0)')
     screen3d_viewer_parser.add_argument('--sor-neighbors', type=int, default=50,
                                        help='Number of neighbors for Statistical Outlier Removal (default: 50)')
     screen3d_viewer_parser.add_argument('--sor-std-ratio', type=float, default=1.0,
                                        help='Standard deviation ratio for Statistical Outlier Removal (default: 1.0, lower = more aggressive)')
     screen3d_viewer_parser.add_argument('--high-quality', action='store_true',
-                                       help='Enable high-quality preset (960p, subsample=2, metric depth, optimized SOR)')
+                                       help='Enable high-quality preset (1024p, subsample=2, metric depth, optimized SOR)')
     screen3d_viewer_parser.add_argument('--gui', action='store_true',
                                        help='Enable experimental GUI controls')
     screen3d_viewer_parser.add_argument('--no-mps-fallback', dest='mps_fallback', action='store_false', default=True,

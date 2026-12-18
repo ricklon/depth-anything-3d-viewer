@@ -1,7 +1,8 @@
 from abc import ABC, abstractmethod
-from typing import Tuple, Optional, Union
 import numpy as np
-import torch
+
+from .prediction import DepthPrediction
+
 
 class BaseEstimator(ABC):
     """Abstract base class for depth estimators."""
@@ -15,7 +16,7 @@ class BaseEstimator(ABC):
         pass
 
     @abstractmethod
-    def infer_depth(self, image: np.ndarray) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    def infer_depth(self, image: np.ndarray) -> DepthPrediction:
         """
         Infer depth from an image.
         
@@ -23,8 +24,6 @@ class BaseEstimator(ABC):
             image: Input image (RGB, HxWxC).
             
         Returns:
-            Tuple containing:
-                - Depth map (numpy array)
-                - Confidence map (numpy array or None)
+            Structured depth prediction with explicit semantics and metadata.
         """
         pass

@@ -5,7 +5,7 @@
 Transform depth maps into stunning 3D visualizations with full camera control, real-time webcam/screen capture, and 2.5D parallax effects.
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11-3.12](https://img.shields.io/badge/python-3.11--3.12-blue.svg)](https://www.python.org/downloads/)
 
 ## Features
 
@@ -33,17 +33,9 @@ Transform depth maps into stunning 3D visualizations with full camera control, r
 git clone https://github.com/ricklon/depth-anything-3d-viewer
 cd depth-anything-3d-viewer
 
-# Sync dependencies with uv
-uv sync
-
-# Install Video-Depth-Anything dependency (if available locally)
-# Note: This package will be installed automatically when available via PyPI
-cd ../Video-Depth-Anything
-uv pip install -e .
-cd ../depth-anything-3d-viewer
-
-# Check installation status
-uv run da3d status
+# Install dependencies, clone Video-Depth-Anything, download the small checkpoint,
+# install screen capture support, and run the status check.
+uv run --python 3.12 da3d bootstrap
 ```
 
 **Alternative: Using pip**
@@ -55,17 +47,15 @@ pip install -e .
 # Install with optional dependencies
 pip install -e ".[all]"  # Screen capture + virtual cam + demo
 
-# Install Video-Depth-Anything (required dependency)
-cd ..
-git clone https://github.com/DepthAnything/Video-Depth-Anything
-cd Video-Depth-Anything
-pip install -e .
-cd ../depth-anything-3d-viewer
+# Clone Video-Depth-Anything into this repository.
+# The upstream repo is not pip-installable, so do not run pip install -e there.
+mkdir -p vendor
+git clone https://github.com/DepthAnything/Video-Depth-Anything vendor/Video-Depth-Anything
 ```
 
 ### Download Depth Model Checkpoints
 
-Download at least the Small model (recommended for real-time use):
+`da3d bootstrap` downloads the Small model automatically. To download models manually, place them in `checkpoints/`:
 
 ```bash
 # Create checkpoints directory
@@ -184,6 +174,7 @@ uv run da3d webcam3d --depth-scale 0.8
 - Q or ESC: Close window and exit
 
 > **💡 Tip:** Press **X** during live viewing to capture the current frame and process it with the high-quality Depth-Anything-3 model. This provides much better depth quality than real-time Video-Depth-Anything, perfect for capturing still 3D scenes.
+> Install this optional backend with `uv sync --python 3.12 --extra screen --extra da3`.
 
 **How to find your camera ID:**
 ```bash
@@ -564,7 +555,7 @@ The project is configured for CUDA 12.1 by default on Windows/Linux. After insta
 
 ```bash
 # Verify GPU is detected
-uv run python -c "import torch; print(f'GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else \"MPS\" if hasattr(torch.backends, \"mps\") and torch.backends.mps.is_available() else \"CPU only\"}')"
+uv run --python 3.12 python -c "import torch; print(f'GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else \"MPS\" if hasattr(torch.backends, \"mps\") and torch.backends.mps.is_available() else \"CPU only\"}')"
 ```
 
 If you see "CPU only", follow the [GPU Setup Guide](GPU_SETUP.md) for detailed instructions.
@@ -573,7 +564,7 @@ If you see "CPU only", follow the [GPU Setup Guide](GPU_SETUP.md) for detailed i
 ```bash
 # Remove CPU-only environment and reinstall with GPU support
 rm -rf .venv
-uv sync
+uv sync --python 3.12
 ```
 
 #### macOS (Apple Silicon) - MPS Support
@@ -636,7 +627,13 @@ da3d/
 Run the diagnostic tool to verify your installation:
 
 ```bash
-uv run da3d status
+uv run --python 3.12 da3d status
+```
+
+To repair or finish a local setup, run:
+
+```bash
+uv run --python 3.12 da3d bootstrap
 ```
 
 This will check:

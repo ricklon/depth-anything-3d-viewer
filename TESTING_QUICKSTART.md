@@ -2,6 +2,36 @@
 
 Quick guide to test each feature with the available assets.
 
+## Automated Suites
+
+The default suite does not require a GPU, camera, display, network connection,
+or model downloads:
+
+```bash
+uv run --python 3.12 --extra screen --extra da3 --extra dev pytest
+```
+
+Run real-model GPU contract and budget tests with:
+
+```bash
+uv run --python 3.12 --extra screen --extra da3 --extra dev \
+  pytest -m gpu tests/integration
+```
+
+The GPU suite uses installed checkpoints and cached Hugging Face models.
+Download DA3-Small before running its integration test:
+
+```bash
+uv run --python 3.12 --extra da3 hf download depth-anything/DA3-SMALL
+```
+
+Run the opt-in CPU geometry performance budget with:
+
+```bash
+uv run --python 3.12 --extra screen --extra da3 --extra dev \
+  pytest -m slow tests/test_realtime_perf.py
+```
+
 ## ✅ Ready to Test Now
 
 ### 1. Static 3D Viewing

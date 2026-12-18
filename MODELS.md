@@ -12,7 +12,7 @@ Depth-Anything-3D supports multiple depth estimation models for different use ca
 | **Video-Depth-Anything Base (VDA-B)** | 388 MB | Medium | Better | Balanced quality |
 | **Video-Depth-Anything Large (VDA-L)** | 1.5 GB | Slow | Best | High-quality offline |
 | **Metric VDA Small** | ~120 MB | Fast | Good | Metric depth mode |
-| **Depth-Anything-3 (DA3)** | ~2 GB | Slow | Excellent | X key capture |
+| **Depth-Anything-3 Small/Base (DA3)** | Model-dependent | Slower | Excellent | X key capture and multi-view geometry |
 
 ## Required Models (Minimum)
 
@@ -83,21 +83,15 @@ uv run da3d webcam3d --metric --high-quality
 
 **Required for:** X key high-quality capture
 
-**Status:** ⚠️ **NOT YET PUBLICLY RELEASED**
+Depth Anything 3 is publicly available. Install the optional integration with:
 
-The Depth-Anything-3 model provides significantly better depth quality than Video-Depth-Anything. When available:
+```bash
+uv sync --python 3.12 --extra screen --extra da3
+```
 
-1. Download from Hugging Face (link TBD)
-2. Place in `checkpoints/` directory
-3. Install depth-anything-3 package:
-   ```bash
-   uv pip install depth-anything-3 @ git+https://github.com/ByteDance-Seed/Depth-Anything-3
-   ```
-
-**Current behavior:**
-- If DA3 not found, X key capture falls back to VDA model
-- Warning displayed: "depth_anything_3 not found. DA3Estimator will fail to load."
-- This is **expected** and does not affect core functionality
+The viewer downloads official pretrained weights from Hugging Face on first use.
+`da3-small` and `da3-base` are the practical choices for an 8 GB GPU. The
+`DA3-LARGE-1.1` checkpoint supersedes the original Large checkpoint.
 
 ## Download All Models Script
 
@@ -176,7 +170,7 @@ depth-anything-3d-viewer/
 │   ├── video_depth_anything_vitb.pth  # 388 MB (optional)
 │   ├── video_depth_anything_vitl.pth  # 1.5 GB (optional)
 │   ├── metric_video_depth_anything_vits.pth  # 120 MB (optional)
-│   └── depth_anything_3_*.pth         # TBD (optional, for X key)
+│   └── ...                            # DA3 uses the Hugging Face model cache
 ```
 
 **Storage requirements:**
@@ -199,10 +193,11 @@ curl -L -O https://huggingface.co/depth-anything/Video-Depth-Anything-Small/reso
 
 ### "depth_anything_3 not found"
 
-**This is expected!** DA3 is not yet publicly released. The package works fine without it:
-- X key capture will use VDA model instead
-- All other features work normally
-- No action needed
+DA3 is optional. Install it for X-key high-quality capture:
+
+```bash
+uv sync --python 3.12 --extra screen --extra da3
+```
 
 ### "metric model not found"
 
@@ -238,7 +233,8 @@ uv run da3d webcam3d --subsample 4
 
 - **Video-Depth-Anything Small:** Apache 2.0 (commercial use OK)
 - **Video-Depth-Anything Base/Large:** CC-BY-NC-4.0 (non-commercial only)
-- **Depth-Anything-3:** Check model card when released
+- **Depth-Anything-3 Small/Base:** Apache 2.0
+- **Depth-Anything-3 Large/Giant:** CC-BY-NC-4.0
 
 **For commercial applications:** Use Small model only, or check licensing.
 
@@ -247,4 +243,4 @@ uv run da3d webcam3d --subsample 4
 - [Video-Depth-Anything Paper](https://arxiv.org/abs/2XXX.XXXXX)
 - [Video-Depth-Anything Repository](https://github.com/DepthAnything/Video-Depth-Anything)
 - [Depth-Anything-V2](https://github.com/DepthAnything/Depth-Anything-V2)
-- [Depth-Anything-3](https://github.com/ByteDance-Seed/Depth-Anything-3) (when available)
+- [Depth-Anything-3](https://github.com/ByteDance-Seed/Depth-Anything-3)

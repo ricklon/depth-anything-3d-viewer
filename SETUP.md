@@ -4,7 +4,7 @@ Complete installation and setup instructions for Depth-Anything-3D Viewer.
 
 ## Prerequisites
 
-- Python 3.9 or higher
+- Python 3.11 or 3.12. Python 3.13 is not supported because Open3D does not publish compatible wheels yet.
 - NVIDIA GPU with CUDA support (recommended) or CPU
 - Git
 
@@ -17,11 +17,11 @@ Complete installation and setup instructions for Depth-Anything-3D Viewer.
 git clone https://github.com/YourUsername/depth-anything-3d-viewer
 cd depth-anything-3d-viewer
 
-# Install the package
-pip install -e .
+# Install the package with a supported Python version
+python3.12 -m pip install -e .
 
 # Or with all optional dependencies
-pip install -e ".[all]"
+python3.12 -m pip install -e ".[all]"
 ```
 
 ### Method 2: uv (Faster)
@@ -36,11 +36,12 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone https://github.com/YourUsername/depth-anything-3d-viewer
 cd depth-anything-3d-viewer
 
-# Install with uv
-uv pip install -e .
+# Install dependencies, clone Video-Depth-Anything, download the small checkpoint,
+# install screen capture support, and run the status check.
+uv run --python 3.12 da3d bootstrap
 
-# Or with extras
-uv pip install -e ".[all]"
+# Preview the commands without changing files
+uv run --python 3.12 da3d bootstrap --dry-run
 ```
 
 ### Method 3: From Source (Development)
@@ -51,7 +52,7 @@ git clone https://github.com/YourUsername/depth-anything-3d-viewer
 cd depth-anything-3d-viewer
 
 # Create virtual environment
-python -m venv venv
+python3.12 -m venv venv
 
 # Activate (Linux/Mac)
 source venv/bin/activate
@@ -63,9 +64,24 @@ venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
+## Video-Depth-Anything Source
+
+The upstream Video-Depth-Anything repository is required at runtime but is not currently pip-installable. `da3d bootstrap` clones it into this repository so the CLI can auto-detect it:
+
+```bash
+uv run --python 3.12 da3d bootstrap
+```
+
+Manual fallback:
+
+```bash
+mkdir -p vendor
+git clone https://github.com/DepthAnything/Video-Depth-Anything vendor/Video-Depth-Anything
+```
+
 ## Download Model Checkpoints
 
-The 3D viewer requires Video-Depth-Anything model checkpoints.
+The 3D viewer requires Video-Depth-Anything model checkpoints. `da3d bootstrap` downloads the Small model automatically.
 
 ### Quick Download
 
@@ -275,24 +291,11 @@ pip install open3d
 
 ### "ImportError: cannot import name 'VideoDepthAnything'"
 
-The package depends on having Video-Depth-Anything codebase available. Two options:
+The package depends on having the Video-Depth-Anything codebase available. Clone it into this repository:
 
-**Option 1: Install from original repo (if they make it pip-installable)**
 ```bash
-pip install video-depth-anything
-```
-
-**Option 2: Clone alongside (current workaround)**
-```bash
-# Clone original repo
-cd ..
-git clone https://github.com/DepthAnything/Video-Depth-Anything
-
-# Add to PYTHONPATH
-export PYTHONPATH="$PYTHONPATH:../Video-Depth-Anything"
-
-# Or on Windows PowerShell
-$env:PYTHONPATH = "$env:PYTHONPATH;..\Video-Depth-Anything"
+mkdir -p vendor
+git clone https://github.com/DepthAnything/Video-Depth-Anything vendor/Video-Depth-Anything
 ```
 
 ## Next Steps

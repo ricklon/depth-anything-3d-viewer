@@ -33,8 +33,7 @@ def print_status(name, status, details=""):
 def check_python_version():
     """Check if Python version is compatible."""
     version = sys.version_info
-    required = (3, 9)
-    compatible = version >= required
+    compatible = (3, 11) <= (version.major, version.minor) < (3, 13)
     version_str = f"{version.major}.{version.minor}.{version.micro}"
     return compatible, version_str
 
@@ -76,6 +75,7 @@ def check_checkpoints():
         "video_depth_anything_vits.pth": "Small (97MB, fastest)",
         "video_depth_anything_vitb.pth": "Base (388MB, balanced)",
         "video_depth_anything_vitl.pth": "Large (1.3GB, best quality)",
+        "metric_video_depth_anything_vits.pth": "Metric Small (112MB)",
     }
 
     found_models = []
@@ -99,7 +99,7 @@ def show_status():
     print("\n[Python Environment]")
     compatible, version = check_python_version()
     print_status(f"Python {version}", compatible,
-                 "Requires Python 3.9+" if not compatible else "")
+                 "Requires Python 3.11 or 3.12" if not compatible else "")
 
     # Core dependencies
     print("\n[Core Dependencies]")
@@ -131,20 +131,23 @@ def show_status():
         print_status("Video-Depth-Anything", True, location_str)
     else:
         print_status("Video-Depth-Anything", False,
-                     "Run: uv pip install -e ../Video-Depth-Anything")
+                     "Clone to: vendor/Video-Depth-Anything")
 
     # Optional dependencies
     print("\n[Optional Dependencies]")
 
     optional_deps = [
         ("mss", "Screen capture support"),
+        ("depth_anything_3", "DA3 high-quality capture"),
         ("pyvirtualcam", "Virtual camera output"),
         ("gradio", "Web demo interface"),
         ("xformers", "Attention optimizations"),
     ]
 
+    optional_status = {}
     for module, description in optional_deps:
         installed, version, _ = check_module(module)
+        optional_status[module] = installed
         details = f"v{version} - {description}" if installed else description
         print_status(module, installed, details)
 
@@ -162,15 +165,20 @@ def show_status():
     print_header("Summary")
 
     if vda_installed and gpu_available and checkpoints_found:
-        print("\n\033[92m[OK] All systems ready!\033[0m")
+        print("\n\033[92m[OK] Core webcam/video systems ready!\033[0m")
         print("\nYou can now run:")
-        print("  uv run da3d webcam3d")
-        print("  uv run da3d screen3d-viewer")
+        print("  uv run --python 3.12 da3d webcam3d")
+        if optional_status.get("mss"):
+            print("  uv run --python 3.12 da3d screen3d-viewer")
+        else:
+            print("\nFor screen capture commands, install the screen extra:")
+            print("  uv sync --python 3.12 --extra screen")
     else:
         print("\n\033[93m[WARNING] Some components need attention:\033[0m")
         if not vda_installed:
             print("\n• Install Video-Depth-Anything:")
-            print("  uv pip install -e ../Video-Depth-Anything")
+            print("  mkdir -p vendor")
+            print("  git clone https://github.com/DepthAnything/Video-Depth-Anything vendor/Video-Depth-Anything")
         if not checkpoints_found:
             print("\n• Download model checkpoints:")
             print("  mkdir -p checkpoints && cd checkpoints")

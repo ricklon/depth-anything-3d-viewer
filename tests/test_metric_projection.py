@@ -1,9 +1,10 @@
 
 import numpy as np
+
 from da3d.viewing.mesh import DepthMeshViewer
 
+
 def test_metric_projection_coordinates():
-    print("\n--- Metric Projection Test ---")
     width, height = 3, 3
     focal_length = 1.0
     
@@ -27,26 +28,15 @@ def test_metric_projection_coordinates():
         image, 
         depth_input, 
         subsample=1, 
-        invert_depth=True,
-        smooth_mesh=False
+        invert_depth=False,
+        smooth_mesh=False,
+        use_sor=False,
     )
-    
+
     vertices = np.asarray(mesh.vertices)
-    
-    # Check Right-Middle pixel (2,1)
-    # x=2, y=1, z=2.0
-    # x_3d = 2, y_3d = 0
-    # Scale = 3.0
-    # x_scaled = 6, y_scaled = 0
-    # Rotated (swap X/Y): [y_scaled, -x_scaled, -z_scaled]
-    # [0, -6, -6]
-    rm_vertex = vertices[5]
-    print(f"Right-middle vertex (2,1): {rm_vertex}")
-    
-    if abs(rm_vertex[0] - 0) < 1e-5 and abs(rm_vertex[1] - (-6)) < 1e-5:
-        print("PASS: Rotation verified (Right -> Down)")
-    else:
-        print("FAIL: Rotation incorrect")
+
+    # Pixel (2, 1) is one pixel right of center at a linear depth of 2 m.
+    np.testing.assert_allclose(vertices[5], [2.0, 0.0, -2.0])
 
 def test_relative_raw_depth():
     print("\n--- Relative Raw Depth Test ---")
@@ -74,26 +64,16 @@ def test_relative_raw_depth():
         depth_input, 
         subsample=1, 
         invert_depth=False,
-        smooth_mesh=False
+        smooth_mesh=False,
+        use_sor=False,
     )
     
     vertices = np.asarray(mesh.vertices)
     z_values = -vertices[:, 2] # Invert back to positive depth
     
-    print(f"Z Range: {z_values.min():.2f} to {z_values.max():.2f}")
-    
-    # In raw mode, we expect full range (scaled by depth_scale * z_scale_factor)
-    # z_scale_factor = max(w,h)*0.5 = 5.0
-    # depth_scale = 1.0
-    # z = depth * 5.0
-    # Expected range: 0 to 500
-    
-    expected_max = 100.0 * 5.0
-    
-    if abs(z_values.max() - expected_max) < 1e-3:
-        print("PASS: Raw depth range preserved (no clamping)")
-    else:
-        print(f"FAIL: Range mismatch. Expected max ~{expected_max}, got {z_values.max()}")
+    # Raw relative mode still respects configured percentile clipping.
+    np.testing.assert_allclose(z_values.min(), 0.0, atol=1e-4)
+    np.testing.assert_allclose(z_values.max(), 400.0, atol=1e-3)
 
 if __name__ == "__main__":
     test_metric_projection_coordinates()

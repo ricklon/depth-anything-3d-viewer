@@ -23,6 +23,8 @@ import cv2
 import open3d as o3d
 from typing import Optional, Tuple, Callable
 
+from da3d.estimators.prediction import DepthPrediction, DepthSemantics
+
 
 class DepthMeshViewer:
     """
@@ -77,6 +79,7 @@ class DepthMeshViewer:
         self.principal_point_x = principal_point_x
         self.principal_point_y = principal_point_y
         self.metric_depth_scale = metric_depth_scale
+        self._grid_topology_cache = {}
 
         if use_metric_depth and (focal_length_x is None or focal_length_y is None):
             raise ValueError("focal_length_x and focal_length_y are required when use_metric_depth=True")
@@ -84,20 +87,27 @@ class DepthMeshViewer:
     def create_mesh_from_depth(
         self,
         image: np.ndarray,
-        depth: np.ndarray,
+        depth: np.ndarray | DepthPrediction,
         subsample: int = 1,
         invert_depth: bool = False,
         smooth_mesh: bool = True,
         use_sor: bool = True,
         sor_neighbors: int = 50,
-        sor_std_ratio: float = 1.0
+        sor_std_ratio: float = 1.0,
+        depth_semantics: DepthSemantics | str | None = None,
+        valid_mask: np.ndarray | None = None,
+        confidence: np.ndarray | None = None,
+        confidence_percentile: float | None = None,
+        intrinsics: np.ndarray | None = None,
+        estimate_point_normals: bool = True,
+        max_depth_jump_ratio: float | None = None,
     ) -> o3d.geometry.Geometry:
         """
         Create a 3D geometry (mesh or point cloud) from an image and its depth map.
 
         Args:
             image: RGB image (H, W, 3), values 0-255
-            depth: Depth map (H, W) - for Video-Depth-Anything, higher values = closer (inverse depth)
+            depth: Depth map or structured estimator prediction
             subsample: Downsample factor (1=full res, 2=half res, etc.) for performance
             invert_depth: If True, invert depth values
             smooth_mesh: Apply Laplacian smoothing to reduce noise (mesh mode only)
@@ -108,12 +118,51 @@ class DepthMeshViewer:
         Returns:
             Open3D geometry (TriangleMesh or PointCloud)
         """
+        if isinstance(depth, DepthPrediction):
+            prediction = depth
+            depth = prediction.depth
+            depth_semantics = prediction.semantics
+            valid_mask = prediction.valid_mask
+            confidence = prediction.confidence
+            intrinsics = prediction.intrinsics
+
+        semantics = DepthSemantics(
+            depth_semantics
+            or (DepthSemantics.METRIC if self.use_metric_depth else DepthSemantics.INVERSE)
+        )
+        depth = np.asarray(depth, dtype=np.float32)
+        original_h, original_w = depth.shape
+        scale_x = 1.0
+        scale_y = 1.0
+
+        if valid_mask is not None:
+            valid_mask = np.asarray(valid_mask, dtype=bool)
+            if valid_mask.shape != depth.shape:
+                raise ValueError("valid_mask must have the same shape as depth")
+        if confidence is not None:
+            confidence = np.asarray(confidence, dtype=np.float32)
+            if confidence.shape != depth.shape:
+                raise ValueError("confidence must have the same shape as depth")
+
         # Subsample for performance
         if subsample > 1:
-            h, w = depth.shape
-            new_h, new_w = h // subsample, w // subsample
+            new_h, new_w = original_h // subsample, original_w // subsample
             depth = cv2.resize(depth, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
             image = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+            scale_x = new_w / original_w
+            scale_y = new_h / original_h
+            if valid_mask is not None:
+                valid_mask = cv2.resize(
+                    valid_mask.astype(np.uint8),
+                    (new_w, new_h),
+                    interpolation=cv2.INTER_NEAREST,
+                ).astype(bool)
+            if confidence is not None:
+                confidence = cv2.resize(
+                    confidence,
+                    (new_w, new_h),
+                    interpolation=cv2.INTER_LINEAR,
+                )
 
         # Apply bilateral filter to smooth depth quantization (layering) while preserving edges
         # Only apply if not subsampled heavily, as it can be slow
@@ -130,43 +179,55 @@ class DepthMeshViewer:
         y = np.arange(h)
         x_grid, y_grid = np.meshgrid(x, y)
 
-        if self.use_metric_depth:
-            # Metric depth mode: Use perspective projection with camera intrinsics
-            # Video-Depth-Anything outputs values where higher = closer (like disparity)
-            # For perspective projection we need actual distance where higher = farther
+        base_mask = np.isfinite(depth)
+        if valid_mask is not None:
+            base_mask &= valid_mask
+        if confidence is not None:
+            base_mask &= np.isfinite(confidence)
+            if confidence_percentile is not None and np.any(base_mask):
+                confidence_cutoff = np.percentile(
+                    confidence[base_mask],
+                    confidence_percentile,
+                )
+                base_mask &= confidence >= confidence_cutoff
 
-            # Convert to actual depth (reciprocal)
-            # Add small epsilon to avoid division by zero
-            # Convert to actual depth
-            # CHALLENGING ASSUMPTION: The "layering" suggests we are treating disparity as linear depth.
-            # If the model outputs inverse depth (disparity), we MUST invert it to get linear depth (Z).
-            # Default behavior: Assume output is inverse depth (disparity) -> Invert to get Z.
-            if not invert_depth:
-                # Default: Convert inverse depth to real depth (Z = 1/d)
-                actual_depth = 1.0 / (depth + 1e-6)
+        if semantics is DepthSemantics.METRIC:
+            # Metric estimators return linear camera-space depth. Keep that
+            # contract distinct from the relative-disparity path below.
+            z = depth.astype(np.float32, copy=True) * self.metric_depth_scale
+            finite_positive = base_mask & (z > 0)
+
+            if invert_depth and np.any(finite_positive):
+                valid_depth = z[finite_positive]
+                z[finite_positive] = valid_depth.min() + valid_depth.max() - valid_depth
+
+            if intrinsics is not None:
+                camera_matrix = np.asarray(intrinsics, dtype=np.float32)
+                if camera_matrix.shape != (3, 3):
+                    raise ValueError("intrinsics must have shape (3, 3)")
+                fx = float(camera_matrix[0, 0]) * scale_x
+                fy = float(camera_matrix[1, 1]) * scale_y
+                cx = float(camera_matrix[0, 2]) * scale_x
+                cy = float(camera_matrix[1, 2]) * scale_y
             else:
-                # User requested to use values as-is (linear depth)
-                actual_depth = depth.copy()
-
-            # Apply scale factor
-            z = actual_depth * self.metric_depth_scale
-
-            # Debug output
-            print(f"[DEBUG] Image size: {w}x{h}, Focal length: {self.focal_length_x:.1f}px")
-            print(f"[DEBUG] Input depth (inverse) - min: {depth.min():.3f}, max: {depth.max():.3f}")
-            print(f"[DEBUG] Actual depth - min: {z.min():.3f}m, max: {z.max():.3f}m, mean: {z.mean():.3f}m")
-
-            # Calculate field of view for reference
-            fov_degrees = 2 * np.arctan(w / (2 * self.focal_length_x)) * 180 / np.pi
-            print(f"[DEBUG] Horizontal FOV: {fov_degrees:.1f} degrees")
-
-            # Use provided principal point or default to image center
-            cx = self.principal_point_x if self.principal_point_x is not None else w / 2.0
-            cy = self.principal_point_y if self.principal_point_y is not None else h / 2.0
+                if self.focal_length_x is None or self.focal_length_y is None:
+                    raise ValueError("Metric depth requires camera intrinsics")
+                fx = self.focal_length_x * scale_x
+                fy = self.focal_length_y * scale_y
+                cx = (
+                    self.principal_point_x * scale_x
+                    if self.principal_point_x is not None
+                    else w / 2.0
+                )
+                cy = (
+                    self.principal_point_y * scale_y
+                    if self.principal_point_y is not None
+                    else h / 2.0
+                )
 
             # Perspective projection: X = (x - cx) * Z / fx, Y = (y - cy) * Z / fy
-            x_3d = (x_grid - cx) * z / self.focal_length_x
-            y_3d = (y_grid - cy) * z / self.focal_length_y
+            x_3d = (x_grid - cx) * z / fx
+            y_3d = (y_grid - cy) * z / fy
 
             # Stack into (H*W, 3) array
             # Open3D coordinate system: Right-handed, Y-up, -Z forward
@@ -180,18 +241,19 @@ class DepthMeshViewer:
                 -z.flatten()         # Negative Z = into the screen (standard OpenGL/Open3D camera)
             ], axis=1)
 
-            # ---- Outlier removal (metric depth) ----
-            # 1. Percentile clipping to remove extreme depth values
-            z_vals = points[:, 2]
-            # Use configured percentiles (default 0-100 means no clipping)
-            lower = np.percentile(z_vals, self.depth_min_percentile)
-            upper = np.percentile(z_vals, self.depth_max_percentile)
-            mask_valid = (z_vals >= lower) & (z_vals <= upper)
+            # Percentile clipping only considers physically valid samples.
+            if np.any(finite_positive):
+                valid_depth = z[finite_positive]
+                lower = np.percentile(valid_depth, self.depth_min_percentile)
+                upper = np.percentile(valid_depth, self.depth_max_percentile)
+                mask_valid = finite_positive.flatten() & (z.flatten() >= lower) & (z.flatten() <= upper)
+            else:
+                mask_valid = np.zeros(z.size, dtype=bool)
             
             # 2. Statistical Outlier Removal (SOR)
             # This is more expensive but effectively removes "flying pixels"
             # We perform this on a temporary point cloud
-            if use_sor and np.sum(mask_valid) > 0:
+            if use_sor and np.sum(mask_valid) > sor_neighbors:
                 try:
                     pcd_temp = o3d.geometry.PointCloud()
                     pcd_temp.points = o3d.utility.Vector3dVector(points[mask_valid])
@@ -205,15 +267,11 @@ class DepthMeshViewer:
                     # We need to map this back to the original full mask
                     
                     # Create a full-size boolean mask initialized to False
-                    final_mask = np.zeros(len(points), dtype=bool)
-                    
-                    # Get indices of the valid points in the original array
-                    valid_indices = np.where(mask_valid)[0]
-                    
-                    # Mark the statistically valid points as True
-                    final_mask[valid_indices[ind]] = True
-                    
-                    mask_valid = final_mask
+                    if len(ind) > 0:
+                        final_mask = np.zeros(len(points), dtype=bool)
+                        valid_indices = np.where(mask_valid)[0]
+                        final_mask[valid_indices[ind]] = True
+                        mask_valid = final_mask
                 except Exception as e:
                     print(f"[ERROR] SOR failed: {e}")
             
@@ -223,39 +281,35 @@ class DepthMeshViewer:
             mask = mask_valid
 
         else:
-            # Relative depth mode: Orthographic projection
-            # Video-Depth-Anything outputs DISPARITY (inverse depth): higher value = closer to camera
+            # Relative maps use orthographic projection. Their explicit
+            # semantics determine whether larger values mean nearer or farther.
 
             # Apply percentile clamping to reduce outliers
-            depth_min = np.percentile(depth, self.depth_min_percentile)
-            depth_max = np.percentile(depth, self.depth_max_percentile)
+            if np.any(base_mask):
+                valid_depth = depth[base_mask]
+                depth_min = np.percentile(valid_depth, self.depth_min_percentile)
+                depth_max = np.percentile(valid_depth, self.depth_max_percentile)
+            else:
+                depth_min = depth_max = 0.0
             depth_clamped = np.clip(depth, depth_min, depth_max)
 
             if self.use_raw_depth:
-                # Use disparity values directly without 0-1 normalization
-                # This preserves the actual depth variation in the scene
-                # High disparity = close, low disparity = far
-                # We need: close = small Z, far = large Z
-                # So invert: Z = max - disparity
-                depth_processed = depth_max - depth_clamped
-                # Now: face (high disparity ~9) -> small Z (~0)
-                #      background (low disparity ~0) -> large Z (~9)
-
-                if invert_depth:
+                if semantics is DepthSemantics.INVERSE:
+                    depth_processed = depth_max - depth_clamped
+                else:
                     depth_processed = depth_clamped - depth_min
             else:
-                # Traditional approach: use disparity directly
-                # Normalize to 0-1 range
                 if depth_max - depth_min > 1e-8:
                     depth_processed = (depth_clamped - depth_min) / (depth_max - depth_min)
                 else:
                     depth_processed = np.zeros_like(depth_clamped)
-                # Now: face (high disparity) = 1.0, background (low disparity) = 0.0
-                # We need to invert: face should have small Z, background large Z
-                depth_processed = 1.0 - depth_processed
-
-                if invert_depth:
+                if semantics is DepthSemantics.INVERSE:
                     depth_processed = 1.0 - depth_processed
+
+            if invert_depth:
+                processed_min = depth_processed[base_mask].min() if np.any(base_mask) else 0
+                processed_max = depth_processed[base_mask].max() if np.any(base_mask) else 0
+                depth_processed = processed_min + processed_max - depth_processed
 
             # Center the mesh coordinates
             # We want to preserve the aspect ratio, so we don't scale x/y differently
@@ -278,8 +332,7 @@ class DepthMeshViewer:
                 -z.flatten()            # Negate: close (small depth) -> large Z (toward camera)
             ], axis=1)
 
-            # No thresholding - use all pixels
-            mask = np.ones(h * w, dtype=bool)
+            mask = base_mask.flatten()
 
         # Get colors from image (normalize to 0-1)
         if image.dtype == np.uint8:
@@ -300,15 +353,32 @@ class DepthMeshViewer:
             pcd.points = o3d.utility.Vector3dVector(points[mask])
             pcd.colors = o3d.utility.Vector3dVector(colors[mask])
             
-            # Estimate normals for better lighting
-            pcd.estimate_normals(
-                search_param=o3d.geometry.KDTreeSearchParamHybrid(radius=3.0, max_nn=20)
-            )
+            if estimate_point_normals and len(points[mask]) > 0:
+                pcd.estimate_normals(
+                    search_param=o3d.geometry.KDTreeSearchParamHybrid(
+                        radius=3.0,
+                        max_nn=20,
+                    )
+                )
             return pcd
 
         # Create mesh using grid triangulation
         # We pass FULL points and colors, and the mask to skip invalid triangles
         mesh = self._create_grid_mesh(points, colors, w, h, mask)
+
+        if max_depth_jump_ratio is not None:
+            if not 0 < max_depth_jump_ratio <= 1:
+                raise ValueError("max_depth_jump_ratio must be in (0, 1]")
+            vertices = np.asarray(mesh.vertices)
+            triangles = np.asarray(mesh.triangles)
+            depth_range = np.ptp(vertices[:, 2]) if len(vertices) else 0.0
+            if depth_range > 0 and len(triangles):
+                depth_spans = np.ptp(vertices[triangles, 2], axis=1)
+                mesh.triangles = o3d.utility.Vector3iVector(
+                    triangles[
+                        depth_spans <= depth_range * max_depth_jump_ratio
+                    ]
+                )
 
         # Remove vertices that are not part of any triangle (i.e. masked out points)
         mesh.remove_unreferenced_vertices()
@@ -348,52 +418,34 @@ class DepthMeshViewer:
         mesh.vertices = o3d.utility.Vector3dVector(points)
         mesh.vertex_colors = o3d.utility.Vector3dVector(colors)
 
-        # Vectorized grid generation
-        # Create a grid of indices (H-1, W-1)
-        # We stop at H-1 and W-1 because we look at the pixel to the right/bottom
-        x_idxs = np.arange(width - 1)
-        y_idxs = np.arange(height - 1)
-        x_grid, y_grid = np.meshgrid(x_idxs, y_idxs)
-        
-        # Calculate indices for the top-left corner of each quad
-        # shape: (H-1, W-1)
-        tl_indices = y_grid * width + x_grid
-        
-        # Calculate indices for other corners relative to top-left
-        tr_indices = tl_indices + 1
-        bl_indices = tl_indices + width
-        br_indices = tl_indices + width + 1
-        
-        # Flatten indices to 1D arrays
-        tl = tl_indices.flatten()
-        tr = tr_indices.flatten()
-        bl = bl_indices.flatten()
-        br = br_indices.flatten()
-        
-        # Check validity of all 4 corners for each quad
-        # mask is (N,) boolean array
-        valid_quads = mask[tl] & mask[tr] & mask[bl] & mask[br]
-        
-        # Filter indices to keep only valid quads
-        tl = tl[valid_quads]
-        tr = tr[valid_quads]
-        bl = bl[valid_quads]
-        br = br[valid_quads]
-        
-        if len(tl) > 0:
-            # Create two triangles per valid quad
-            # Triangle 1: top-left, bottom-left, top-right
-            t1 = np.stack([tl, bl, tr], axis=1)
-            
-            # Triangle 2: top-right, bottom-left, bottom-right
-            t2 = np.stack([tr, bl, br], axis=1)
-            
-            # Combine all triangles
-            triangles = np.concatenate([t1, t2], axis=0)
-            
-            mesh.triangles = o3d.utility.Vector3iVector(triangles)
+        cache_key = (width, height)
+        topology = self._grid_topology_cache.get(cache_key)
+        if topology is None:
+            x_grid, y_grid = np.meshgrid(
+                np.arange(width - 1),
+                np.arange(height - 1),
+            )
+            tl = (y_grid * width + x_grid).ravel()
+            tr = tl + 1
+            bl = tl + width
+            br = bl + 1
+            quad_corners = np.stack([tl, tr, bl, br], axis=1)
+            triangles = np.concatenate(
+                [
+                    np.stack([tl, bl, tr], axis=1),
+                    np.stack([tr, bl, br], axis=1),
+                ],
+                axis=0,
+            ).astype(np.int32, copy=False)
+            topology = (quad_corners, triangles)
+            self._grid_topology_cache[cache_key] = topology
+
+        quad_corners, triangles = topology
+        valid_quads = mask[quad_corners].all(axis=1)
+        if np.any(valid_quads):
+            valid_triangles = np.concatenate([valid_quads, valid_quads])
+            mesh.triangles = o3d.utility.Vector3iVector(triangles[valid_triangles])
         else:
-            # No valid triangles
             mesh.triangles = o3d.utility.Vector3iVector(np.zeros((0, 3), dtype=np.int32))
 
         return mesh
@@ -427,7 +479,16 @@ class DepthMeshViewer:
             background_color: RGB background color (0-1 range)
         """
         vis = o3d.visualization.Visualizer()
-        vis.create_window(window_name=window_name, width=width, height=height)
+        if not vis.create_window(
+            window_name=window_name,
+            width=width,
+            height=height,
+        ):
+            vis.destroy_window()
+            raise RuntimeError(
+                "Open3D could not create a rendering window. "
+                "Use an X11 desktop session or a Wayland-compatible Open3D build."
+            )
 
         vis.add_geometry(geometry)
 
@@ -470,7 +531,7 @@ class DepthMeshViewer:
     def process_and_view(
         self,
         image_path: str,
-        depth_path: str,
+        depth_path: str | np.ndarray | DepthPrediction,
         subsample: int = 2,
         invert_depth: bool = False,
         smooth_mesh: bool = True,
@@ -484,7 +545,7 @@ class DepthMeshViewer:
 
         Args:
             image_path: Path to RGB image
-            depth_path: Path to depth map (grayscale image or .npy file)
+            depth_path: Path, array, or structured depth prediction
             subsample: Downsample factor for performance
             invert_depth: Whether to invert depth values
             smooth_mesh: Apply Laplacian smoothing to mesh
@@ -499,8 +560,13 @@ class DepthMeshViewer:
             raise ValueError(f"Could not load image: {image_path}")
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
-        # Load depth
-        if depth_path.endswith('.npy'):
+        if isinstance(depth_path, DepthPrediction):
+            depth = depth_path
+            if image.shape[:2] != depth.depth.shape:
+                raise ValueError("Prediction shape must match the source image")
+        elif isinstance(depth_path, np.ndarray):
+            depth = depth_path
+        elif depth_path.endswith('.npy'):
             depth = np.load(depth_path)
         else:
             depth = cv2.imread(depth_path, cv2.IMREAD_GRAYSCALE)
@@ -508,13 +574,12 @@ class DepthMeshViewer:
                 raise ValueError(f"Could not load depth map: {depth_path}")
             depth = depth.astype(np.float32) / 255.0
 
-        # Ensure depth is 2D
-        if depth.ndim > 2:
-            depth = depth[:, :, 0]
+        if not isinstance(depth, DepthPrediction):
+            if depth.ndim > 2:
+                depth = depth[:, :, 0]
 
-        # Resize if needed
-        if image.shape[:2] != depth.shape:
-            depth = cv2.resize(depth, (image.shape[1], image.shape[0]))
+            if image.shape[:2] != depth.shape:
+                depth = cv2.resize(depth, (image.shape[1], image.shape[0]))
 
         print(f"Creating 3D mesh from {image.shape[1]}x{image.shape[0]} image...")
         mesh = self.create_mesh_from_depth(
@@ -652,11 +717,17 @@ class RealTime3DViewer:
             height: Window height
         """
         self.vis = o3d.visualization.VisualizerWithKeyCallback()
-        self.vis.create_window(
+        if not self.vis.create_window(
             window_name='Real-Time 3D Depth Viewer',
             width=width,
             height=height
-        )
+        ):
+            self.vis.destroy_window()
+            self.vis = None
+            raise RuntimeError(
+                "Open3D could not create a rendering window. "
+                "Use an X11 desktop session or a Wayland-compatible Open3D build."
+            )
 
         # Configure rendering
         render_option = self.vis.get_render_option()
@@ -723,7 +794,12 @@ class RealTime3DViewer:
         print(f"[INFO] SOR Std Ratio: {self.sor_std_ratio:.1f}")
         return False
 
-    def update_mesh(self, image: np.ndarray, depth: np.ndarray, invert_depth: bool = False) -> None:
+    def update_mesh(
+        self,
+        image: np.ndarray,
+        depth: np.ndarray | DepthPrediction,
+        invert_depth: bool = False,
+    ) -> None:
         """
         Update the 3D geometry (mesh or point cloud) with new frame data.
 
@@ -741,7 +817,8 @@ class RealTime3DViewer:
             smooth_mesh=self.smooth_mesh,
             use_sor=self.use_sor,
             sor_neighbors=self.sor_neighbors,
-            sor_std_ratio=self.sor_std_ratio
+            sor_std_ratio=self.sor_std_ratio,
+            estimate_point_normals=False,
         )
 
         # Update visualization
@@ -755,8 +832,14 @@ class RealTime3DViewer:
                 # Triangle mesh uses vertices, not points
                 self.geometry.vertices = new_geometry.vertices
                 self.geometry.vertex_colors = new_geometry.vertex_colors
-                self.geometry.triangles = new_geometry.triangles
-                self.geometry.compute_vertex_normals()
+                old_triangles = np.asarray(self.geometry.triangles)
+                new_triangles = np.asarray(new_geometry.triangles)
+                if (
+                    old_triangles.shape != new_triangles.shape
+                    or not np.array_equal(old_triangles, new_triangles)
+                ):
+                    self.geometry.triangles = new_geometry.triangles
+                self.geometry.vertex_normals = new_geometry.vertex_normals
             else:
                 # Point cloud uses points
                 self.geometry.points = new_geometry.points

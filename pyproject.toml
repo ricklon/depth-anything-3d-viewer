@@ -3,7 +3,7 @@ name = "depth-anything-3d"
 version = "0.1.0"
 description = "3D viewing extensions for Video-Depth-Anything with interactive mesh visualization and real-time rendering"
 readme = "README.md"
-requires-python = ">=3.11,<3.14"
+requires-python = ">=3.11,<3.13"
 license = {text = "Apache-2.0"}
 authors = [
     {name = "Video-Depth-Anything-3D Contributors"}
@@ -19,7 +19,6 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Multimedia :: Graphics :: 3D Rendering",
 ]
@@ -101,6 +100,17 @@ python_version = "3.9"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers -m 'not gpu and not hardware and not slow'"
+markers = [
+    "gpu: requires a working CUDA GPU",
+    "hardware: requires a camera, display, or screen capture session",
+    "integration: exercises installed models or multiple application layers",
+    "slow: takes materially longer than the default unit suite",
+    "vision: exercises vision-agent configuration without external calls by default",
+]
 
 [tool.uv]
 # UV-specific configuration for dependency resolution

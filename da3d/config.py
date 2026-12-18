@@ -2,7 +2,6 @@
 Configuration settings for Depth Anything 3D Viewer.
 """
 from pathlib import Path
-import os
 import yaml
 
 # --- Model Configurations ---
@@ -60,6 +59,22 @@ HQ_SUBSAMPLE = get_config('high_quality.subsample', 2)
 HQ_SOR_NEIGHBORS = get_config('high_quality.sor_neighbors', 100)
 HQ_SOR_STD_RATIO = get_config('high_quality.sor_std_ratio', 0.5)
 HQ_METRIC_DEPTH_SCALE = get_config('high_quality.metric_depth_scale', 1.0)
+
+
+def apply_high_quality_preset(args):
+    """Apply high-quality settings before checkpoint selection and model loading."""
+    if not getattr(args, 'high_quality', False):
+        return False
+
+    args.max_res = HQ_MAX_RES
+    args.input_size = HQ_INPUT_SIZE
+    args.subsample = HQ_SUBSAMPLE
+    args.metric = True
+    args.metric_depth_scale = HQ_METRIC_DEPTH_SCALE
+    args.sor_neighbors = HQ_SOR_NEIGHBORS
+    args.sor_std_ratio = HQ_SOR_STD_RATIO
+    return True
+
 
 # --- Default SOR Parameters ---
 DEFAULT_SOR_NEIGHBORS = get_config('sor.neighbors', 50)

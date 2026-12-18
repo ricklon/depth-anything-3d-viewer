@@ -45,7 +45,7 @@ def create_test_depth_pattern():
     }
 
 
-def test_relative_depth_mapping(depth, width, height, depth_scale=0.5):
+def diagnose_relative_depth_mapping(depth, width, height, depth_scale=0.5):
     """Test the relative depth coordinate mapping (orthographic projection)."""
     print(f"\n{'='*60}")
     print("RELATIVE DEPTH MAPPING TEST")
@@ -140,7 +140,7 @@ def test_relative_depth_mapping(depth, width, height, depth_scale=0.5):
     return z_values
 
 
-def test_metric_depth_mapping(depth, width, height, fx=470.4, fy=470.4, metric_scale=1.0):
+def diagnose_metric_depth_mapping(depth, width, height, fx=470.4, fy=470.4, metric_scale=1.0):
     """Test the metric depth coordinate mapping (perspective projection)."""
     print(f"\n{'='*60}")
     print("METRIC DEPTH MAPPING TEST")
@@ -215,7 +215,6 @@ def compare_mappings(depth, width, height):
 
     # Test with same depth_scale but relative vs metric
     depth_scale = 0.5
-    fx = fy = 470.4
 
     # Relative mapping
     d_min, d_max = depth.min(), depth.max()
@@ -302,10 +301,10 @@ def main():
         h, w = depth.shape
 
         # Run relative depth test
-        test_relative_depth_mapping(depth, w, h, depth_scale=0.5)
+        diagnose_relative_depth_mapping(depth, w, h, depth_scale=0.5)
 
         # Run metric depth test
-        test_metric_depth_mapping(depth, w, h, fx=470.4, fy=470.4, metric_scale=0.1)
+        diagnose_metric_depth_mapping(depth, w, h, fx=470.4, fy=470.4, metric_scale=0.1)
 
         # Only test first pattern in detail
         if name == 'sphere':

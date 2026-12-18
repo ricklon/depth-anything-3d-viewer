@@ -1,9 +1,10 @@
 
 import numpy as np
+
 from da3d.viewing.mesh import DepthMeshViewer
 
+
 def test_metric_projection_coordinates_fixed():
-    print("\n--- Metric Projection Fix Verification ---")
     width, height = 3, 3
     focal_length = 100.0
     
@@ -17,16 +18,16 @@ def test_metric_projection_coordinates_fixed():
     )
     
     image = np.zeros((height, width, 3), dtype=np.uint8)
-    # Depth input: constant 2.0 meters
-    # If invert_depth=True, this is 2.0m
+    # Depth input is already in meters.
     depth_input = np.full((height, width), 2.0, dtype=np.float32)
     
     mesh = viewer.create_mesh_from_depth(
         image, 
         depth_input, 
         subsample=1, 
-        invert_depth=True, # Treat input as meters directly
-        smooth_mesh=False
+        invert_depth=False,
+        smooth_mesh=False,
+        use_sor=False,
     )
     
     vertices = np.asarray(mesh.vertices)
@@ -55,53 +56,47 @@ def test_metric_projection_coordinates_fixed():
     # z_final = -Z = -2.0
     
     # Index for (2,1) in row-major 3x3 grid: 1*3 + 2 = 5
-    rm_vertex = vertices[5]
-    print(f"Right-middle vertex (2,1): {rm_vertex}")
-    
-    # Check X coordinate (should be ~0.02, NOT 0.0)
-    if abs(rm_vertex[0] - 0.02) < 1e-5:
-        print("PASS: X coordinate correct (No rotation)")
-    else:
-        print(f"FAIL: X coordinate incorrect. Expected 0.02, got {rm_vertex[0]}")
+    np.testing.assert_allclose(vertices[5], [0.02, 0.0, -2.0])
 
-    # Check Y coordinate (should be 0.0)
-    if abs(rm_vertex[1] - 0.0) < 1e-5:
-        print("PASS: Y coordinate correct")
-    else:
-        print(f"FAIL: Y coordinate incorrect. Expected 0.0, got {rm_vertex[1]}")
 
-    # Check Z coordinate (should be -2.0, NOT -2.0 * scale)
-    if abs(rm_vertex[2] - (-2.0)) < 1e-5:
-        print("PASS: Z coordinate correct (Metric scale)")
-    else:
-        print(f"FAIL: Z coordinate incorrect. Expected -2.0, got {rm_vertex[2]}")
-
-def test_metric_inverse_depth():
-    print("\n--- Metric Inverse Depth Test ---")
+def test_metric_invert_reverses_linear_range():
     viewer = DepthMeshViewer(
         use_metric_depth=True,
         focal_length_x=100.0,
-        focal_length_y=100.0
+        focal_length_y=100.0,
     )
-    
-    # Input: 0.5. If inverse depth, Z = 1/0.5 = 2.0m
-    depth_input = np.full((3, 3), 0.5, dtype=np.float32)
-    image = np.zeros((3, 3, 3), dtype=np.uint8)
-    
-    mesh = viewer.create_mesh_from_depth(
-        image, depth_input, subsample=1, invert_depth=False
-    )
-    
-    vertices = np.asarray(mesh.vertices)
-    z_val = -vertices[0, 2] # Convert back to positive distance
-    
-    print(f"Input 0.5 -> Z output: {z_val}")
-    
-    if abs(z_val - 2.0) < 1e-5:
-        print("PASS: Inverse depth calculation correct")
-    else:
-        print(f"FAIL: Inverse depth calculation incorrect. Expected 2.0, got {z_val}")
 
-if __name__ == "__main__":
-    test_metric_projection_coordinates_fixed()
-    test_metric_inverse_depth()
+    depth_input = np.arange(1, 10, dtype=np.float32).reshape(3, 3)
+    image = np.zeros((3, 3, 3), dtype=np.uint8)
+
+    mesh = viewer.create_mesh_from_depth(
+        image,
+        depth_input,
+        subsample=1,
+        invert_depth=True,
+        smooth_mesh=False,
+        use_sor=False,
+    )
+
+    vertices = np.asarray(mesh.vertices)
+    np.testing.assert_allclose(-vertices[:, 2], np.arange(9, 0, -1))
+
+
+def test_metric_projection_masks_invalid_depth():
+    viewer = DepthMeshViewer(
+        use_metric_depth=True,
+        display_mode='pointcloud',
+        focal_length_x=100.0,
+        focal_length_y=100.0,
+    )
+    depth_input = np.array([[1.0, 0.0], [np.nan, 2.0]], dtype=np.float32)
+    image = np.zeros((2, 2, 3), dtype=np.uint8)
+
+    point_cloud = viewer.create_mesh_from_depth(
+        image,
+        depth_input,
+        smooth_mesh=False,
+        use_sor=False,
+    )
+
+    assert len(point_cloud.points) == 2

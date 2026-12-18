@@ -76,8 +76,10 @@ def run_visual_test(args):
     # 3. Render Views
     print("Rendering views...")
     vis = o3d.visualization.Visualizer()
-    vis.create_window(visible=False, width=800, height=600)
+    if not vis.create_window(visible=False, width=800, height=600):
+        raise RuntimeError("Open3D could not create the visual test window")
     vis.add_geometry(pcd)
+    vis.reset_view_point(True)
     
     # Helper to capture view
     def capture_view(name, front, lookat, up):
@@ -87,7 +89,10 @@ def run_visual_test(args):
         ctr.set_up(up)
         vis.poll_events()
         vis.update_renderer()
-        vis.capture_screen_image(str(output_dir / f"{name}.png"))
+        vis.capture_screen_image(
+            str(output_dir / f"{name}.png"),
+            do_render=True,
+        )
 
     capture_view("view_front", [0, 0, -1], [0, 0, 0], [0, 1, 0])
     capture_view("view_side", [1, 0, 0], [0, 0, 0], [0, 1, 0])

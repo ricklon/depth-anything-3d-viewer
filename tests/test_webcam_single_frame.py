@@ -16,9 +16,12 @@ import os
 import sys
 import numpy as np
 import cv2
+import pytest
 import torch
 import time
 from pathlib import Path
+
+from da3d.viewing.mesh import DepthMeshViewer
 
 # Add Video-Depth-Anything to path (same logic as da3d/cli/main.py)
 parent_dir = Path(__file__).parent.parent
@@ -46,14 +49,13 @@ except ImportError as e:
     print("=" * 70)
     sys.exit(1)
 
-# Import our viewing module
-from da3d.viewing.mesh import DepthMeshViewer
-
 MODEL_CONFIGS = {
     'vits': {'encoder': 'vits', 'features': 64, 'out_channels': [48, 96, 192, 384]},
     'vitb': {'encoder': 'vitb', 'features': 128, 'out_channels': [96, 192, 384, 768]},
     'vitl': {'encoder': 'vitl', 'features': 256, 'out_channels': [256, 512, 1024, 1024]},
 }
+
+pytestmark = pytest.mark.hardware
 
 
 def capture_webcam_frame(camera_id=0, max_res=640):

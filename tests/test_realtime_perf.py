@@ -1,60 +1,55 @@
+import statistics
 import time
+
 import numpy as np
+import pytest
+
+from da3d.estimators import DepthPrediction, DepthSemantics
 from da3d.viewing.mesh import DepthMeshViewer
 
-def test_performance():
-    print("Initializing performance test...")
-    
-    # Create dummy data (640x480)
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_geometry_update_latency_budget():
+    rng = np.random.default_rng(42)
     width, height = 640, 480
-    image = np.random.randint(0, 255, (height, width, 3), dtype=np.uint8)
-    depth = np.random.uniform(0.1, 10.0, (height, width)).astype(np.float32)
-    
-    # Initialize viewer with metric depth
-    viewer = DepthMeshViewer(
-        use_metric_depth=True,
-        focal_length_x=470.4,
-        focal_length_y=470.4,
-        metric_depth_scale=1.0,
-        display_mode='pointcloud'
+    image = rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
+    prediction = DepthPrediction(
+        depth=rng.uniform(0.5, 8.0, (height, width)).astype(np.float32),
+        semantics=DepthSemantics.METRIC,
+        intrinsics=np.array(
+            [[470.4, 0.0, width / 2], [0.0, 470.4, height / 2], [0.0, 0.0, 1.0]],
+            dtype=np.float32,
+        ),
     )
-    
-    print(f"Testing mesh generation for {width}x{height} input...")
-    
-    # Warmup
-    viewer.create_mesh_from_depth(image, depth, subsample=2, invert_depth=False, smooth_mesh=False, use_sor=False)
-    
-    with open("perf_results.txt", "w") as f:
-        # Test 1: SOR Enabled
-        print("\nTesting with SOR ENABLED...")
-        start_time = time.time()
-        iterations = 5 # Reduced iterations for SOR
-        for i in range(iterations):
-            viewer.create_mesh_from_depth(image, depth, subsample=2, invert_depth=False, smooth_mesh=False, use_sor=True)
-        end_time = time.time()
-        
-        avg_time = (end_time - start_time) / iterations
-        fps = 1.0 / avg_time
-        result_str = f"SOR ENABLED: Average time: {avg_time*1000:.2f}ms ({fps:.2f} FPS)\n"
-        print(result_str)
-        f.write(result_str)
+    viewer = DepthMeshViewer(
+        display_mode="pointcloud",
+        depth_min_percentile=1,
+        depth_max_percentile=99,
+    )
 
-        # Test 2: SOR Disabled
-        print("\nTesting with SOR DISABLED...")
-        start_time = time.time()
-        iterations = 20
-        for i in range(iterations):
-            viewer.create_mesh_from_depth(image, depth, subsample=2, invert_depth=False, smooth_mesh=False, use_sor=False)
-        end_time = time.time()
-        
-        avg_time = (end_time - start_time) / iterations
-        fps = 1.0 / avg_time
-        result_str = f"SOR DISABLED: Average time: {avg_time*1000:.2f}ms ({fps:.2f} FPS)\n"
-        print(result_str)
-        f.write(result_str)
-        
-        if fps < 30:
-            f.write("\nNote: Real-time performance might be limited by mesh generation speed.\n")
+    def measure(use_sor: bool, iterations: int) -> float:
+        timings = []
+        for _ in range(iterations):
+            start = time.perf_counter()
+            viewer.create_mesh_from_depth(
+                image,
+                prediction,
+                subsample=2,
+                smooth_mesh=False,
+                use_sor=use_sor,
+                estimate_point_normals=False,
+            )
+            timings.append(time.perf_counter() - start)
+        return statistics.median(timings)
 
-if __name__ == "__main__":
-    test_performance()
+    measure(use_sor=False, iterations=1)
+    without_sor = measure(use_sor=False, iterations=5)
+    with_sor = measure(use_sor=True, iterations=3)
+
+    print(
+        f"median geometry latency: {without_sor * 1000:.1f}ms without SOR, "
+        f"{with_sor * 1000:.1f}ms with SOR"
+    )
+    assert without_sor < 0.2, f"Geometry update without SOR took {without_sor:.3f}s"
+    assert with_sor < 0.5, f"Geometry update with SOR took {with_sor:.3f}s"
