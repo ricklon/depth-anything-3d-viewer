@@ -1,0 +1,285 @@
+// Measure heights above a grid from two pictures, without using the depth model.
+import { toCsv } from './measure.js';
+import { distanceBetween, guideLine, triangulate } from './triangulate.js';
+import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const ZOOM = 5;
+const MAX_MISMATCH = 4; // Pixels; clicks that disagree by more are probably different points.
+const $ = (id) => document.getElementById(id);
+
+function shape(tag, attributes, text = '') {
+  const node = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  node.textContent = text;
+  return node;
+}
+
+export class PairHeights {
+  /** takePicture() returns { canvas, source, focal }, or throws an Error that says why not. */
+  constructor({ takePicture, getUnit, onToggle }) {
+    Object.assign(this, { takePicture, getUnit, onToggle });
+    this.views = [null, null];
+    this.points = [];
+    this.pending = null; // A point clicked in the first picture only.
+    this.nextId = 1;
+    this.sides = [0, 1].map((index) => {
+      const root = document.querySelectorAll('.pair-view')[index];
+      const side = {
+        canvas: root.querySelector('canvas'), overlay: root.querySelector('svg'), take: root.querySelector('button'),
+      };
+      side.take.onclick = () => this.#take(index);
+      side.overlay.addEventListener('pointerdown', (event) => { if (event.button === 0) this.#click(index, event); });
+      side.overlay.addEventListener('pointermove', (event) => this.#magnify(index, event));
+      side.overlay.addEventListener('pointerleave', () => { $('loupe').hidden = true; });
+      return side;
+    });
+    $('pair-form').addEventListener('submit', (event) => { event.preventDefault(); this.#match(); });
+    $('pair-form').addEventListener('input', () => this.#unmatch());
+    $('pair-restart').onclick = () => {
+      for (const view of this.views) if (view) view.clicks = [];
+      this.#unmatch();
+    };
+    $('pair-close').onclick = () => this.close();
+    $('pair-download').onclick = () => this.#download();
+    addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !this.pending) return;
+      this.pending = null;
+      this.refresh();
+    });
+  }
+
+  get active() {
+    return !$('pair').hidden;
+  }
+
+  open() {
+    $('pair').hidden = false;
+    if (!$('pair-square').value) $('pair-square').value = this.getUnit() === 'in' ? '1 in' : '25.4 mm';
+    this.onToggle();
+    this.refresh();
+  }
+
+  close() {
+    $('pair').hidden = true;
+    $('loupe').hidden = true;
+    this.onToggle();
+  }
+
+  refresh() {
+    if (!this.active) return;
+    this.#message(this.#instruction());
+    this.#draw();
+    this.#buildRows();
+  }
+
+  get #ready() {
+    return this.views.every((view) => view?.camera);
+  }
+
+  #message(text, isError = false) {
+    $('pair-message').textContent = text;
+    $('pair-message').classList.toggle('error', isError);
+  }
+
+  #instruction() {
+    const [first, second] = this.views;
+    if (!first) return 'Put the objects on the grid, then take picture 1.';
+    if (!second) return 'Without touching the objects, move the camera about 100 mm sideways and take picture 2. Or choose another camera.';
+    for (const [index, view] of this.views.entries()) {
+      if (view.clicks.length < 4) {
+        return `Picture ${index + 1}: click the 4 corners of a block of squares, going around it. `
+          + `Use the same block, starting corner and direction in both pictures. Next: corner ${view.clicks.length + 1}.`;
+      }
+    }
+    if (!this.#ready) return 'Enter the block’s size, then press Match grids.';
+    if (this.pending) return 'Now click the same point in picture 2. It lies on the dashed line. Esc cancels.';
+    return `Grids matched. The camera moved ${formatLength(distanceBetween(first.camera, second.camera), this.getUnit())}. `
+      + 'Click a sharp corner or mark in picture 1.';
+  }
+
+  #unmatch() {
+    this.run = null;
+    this.pending = null;
+    this.points = [];
+    for (const view of this.views) if (view) view.camera = null;
+    this.refresh();
+  }
+
+  #take(index) {
+    let picture;
+    try {
+      picture = this.takePicture();
+    } catch (error) {
+      return this.#message(error.message, true);
+    }
+    this.views[index] = { ...picture, clicks: [], camera: null };
+    const { canvas, overlay, take } = this.sides[index];
+    canvas.width = picture.canvas.width;
+    canvas.height = picture.canvas.height;
+    canvas.getContext('2d').drawImage(picture.canvas, 0, 0);
+    overlay.setAttribute('viewBox', `0 0 ${canvas.width} ${canvas.height}`);
+    take.textContent = `Retake picture ${index + 1}`;
+    this.#unmatch();
+  }
+
+  #position(index, event) {
+    const { overlay, canvas } = this.sides[index];
+    if (!this.views[index]) return null;
+    const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(overlay.getScreenCTM().inverse());
+    // Pixel centres are whole numbers, so the picture starts at -0.5.
+    return x >= 0 && y >= 0 && x < canvas.width && y < canvas.height ? [x - 0.5, y - 0.5] : null;
+  }
+
+  #click(index, event) {
+    const at = this.#position(index, event);
+    if (!at) return;
+    const view = this.views[index];
+    if (!this.#ready) {
+      if (view.clicks.length < 4) view.clicks.push(at);
+      return this.refresh();
+    }
+    if (index === 0) {
+      this.pending = at;
+      return this.refresh();
+    }
+    if (!this.pending) return this.#message('Click the point in picture 1 first.', true);
+    const result = triangulate(this.views[0].camera, this.pending, view.camera, at);
+    if (!result || result.mismatch > MAX_MISMATCH) {
+      return this.#message('That does not match the point in picture 1. Click the same point, on the dashed line.', true);
+    }
+    const id = this.nextId++;
+    this.points.push({ id, name: `Height ${id}`, pixels: [this.pending, at], ...result });
+    this.pending = null;
+    this.refresh();
+  }
+
+  async #match() {
+    if (!this.views.every((view) => view?.clicks.length === 4)) return this.refresh();
+    const square = parseLength($('pair-square').value, this.getUnit());
+    if (!square) return this.#message('Enter the size of one square, such as 1 in or 25.4 mm.', true);
+    const run = {};
+    this.run = run;
+    $('pair-submit').disabled = true;
+    let error = '';
+    const replies = await Promise.all(this.views.map(async ({ canvas, clicks, focal }, index) => {
+      try {
+        const query = new URLSearchParams({
+          corners: clicks.flat().map((value) => Math.max(0, value).toFixed(2)).join(','),
+          columns: $('pair-columns').value, rows: $('pair-rows').value, square, focal, exact: true,
+        });
+        const body = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.95); });
+        const response = await fetch(`/api/grid?${query}`, { method: 'POST', body });
+        if (!response.ok) throw new Error();
+        const reply = await response.json();
+        if (reply.error) error ||= `Picture ${index + 1}: ${reply.error}`;
+        else if (!reply.camera) error ||= `Picture ${index + 1}: click the corners in order, going around the block.`;
+        return reply;
+      } catch {
+        error ||= 'Could not measure the grids. Check that “da3d ui” is running; restart it if it was updated.';
+        return null;
+      }
+    }));
+    if (this.run !== run) return;
+    $('pair-submit').disabled = false;
+    if (!error && replies[0].firstSide !== replies[1].firstSide) {
+      error = 'The corners were clicked in a different order. Start over, using the same starting corner and direction.';
+    }
+    if (!error && distanceBetween(replies[0].camera, replies[1].camera) < 0.1 * replies[0].distance) {
+      error = 'The camera hardly moved between the pictures. Move it further and retake picture 2.';
+    }
+    if (error) return this.#message(error, true);
+    this.views.forEach((view, index) => { Object.assign(view, { camera: replies[index].camera, found: replies[index].corners }); });
+    this.refresh();
+  }
+
+  #draw() {
+    $('pair-submit').disabled = !this.views.every((view) => view?.clicks.length === 4) || this.#ready;
+    for (const [index, { overlay, canvas }] of this.sides.entries()) {
+      const view = this.views[index];
+      const nodes = [];
+      const size = canvas.width / 100;
+      const cross = ([x, y], kind, text) => {
+        // A cross leaves the exact spot visible.
+        const [cx, cy] = [x + 0.5, y + 0.5];
+        nodes.push(
+          shape('path', { d: `M${cx - size} ${cy}h${size * 2}M${cx} ${cy - size}v${size * 2}`, class: kind }),
+          shape('text', { x: cx + size, y: cy - size / 2, 'font-size': size * 2.4 }, text),
+        );
+      };
+      if (view?.camera) {
+        for (const [x, y] of view.found) nodes.push(shape('circle', { cx: x + 0.5, cy: y + 0.5, r: size / 4, class: 'found' }));
+      }
+      view?.clicks.forEach((at, corner) => cross(at, 'corner', view.camera ? '' : corner + 1));
+      for (const point of this.points) cross(point.pixels[index], 'point', `${point.id}: ${formatSigned(point.point[2], this.getUnit())}`);
+      if (this.pending && index === 0) cross(this.pending, 'draft', '');
+      if (this.pending && index === 1) {
+        const [[x1, y1], [x2, y2]] = guideLine(this.views[0].camera, this.pending, view.camera);
+        nodes.push(shape('line', { x1: x1 + 0.5, y1: y1 + 0.5, x2: x2 + 0.5, y2: y2 + 0.5, class: 'guide' }));
+      }
+      overlay.replaceChildren(...nodes);
+    }
+  }
+
+  #magnify(index, event) {
+    const loupe = $('loupe');
+    const at = this.#position(index, event);
+    loupe.hidden = !at;
+    if (!at) return;
+    const context = loupe.getContext('2d');
+    const span = loupe.width / ZOOM;
+    context.imageSmoothingEnabled = false;
+    context.fillStyle = '#000';
+    context.fillRect(0, 0, loupe.width, loupe.height);
+    context.drawImage(
+      this.sides[index].canvas, at[0] + 0.5 - span / 2, at[1] + 0.5 - span / 2, span, span, 0, 0, loupe.width, loupe.height,
+    );
+    context.strokeStyle = '#ffb454';
+    context.beginPath();
+    const middle = loupe.width / 2;
+    for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      context.moveTo(middle + x * 5, middle + y * 5);
+      context.lineTo(middle + x * middle, middle + y * middle);
+    }
+    context.stroke();
+    const left = event.clientX + 24 + loupe.width > innerWidth ? event.clientX - 24 - loupe.width : event.clientX + 24;
+    loupe.style.left = `${left}px`;
+    loupe.style.top = `${Math.max(0, event.clientY - 24 - loupe.height)}px`;
+  }
+
+  #buildRows() {
+    const unit = this.getUnit();
+    $('pair-results').hidden = !this.points.length;
+    $('pair-rows-body').replaceChildren(...this.points.map((item) => {
+      const row = document.createElement('tr');
+      const name = document.createElement('input');
+      name.value = item.name;
+      name.ariaLabel = `Name of height ${item.id}`;
+      name.oninput = () => { item.name = name.value; };
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = 'Delete';
+      remove.onclick = () => { this.points = this.points.filter((other) => other !== item); this.refresh(); };
+      const [x, y, height] = item.point;
+      for (const content of [
+        item.id, name, formatSigned(height, unit), `± ${formatLength(item.error, unit)}`,
+        `${formatSigned(x, unit)}, ${formatSigned(y, unit)}`, remove,
+      ]) row.insertCell().append(content);
+      return row;
+    }));
+  }
+
+  #download() {
+    const unit = this.getUnit();
+    const round = (value) => Number(toUnit(value, unit).toFixed(3));
+    const csv = toCsv(
+      this.points.map(({ name, point: [x, y, height], error }) => [name, unit, round(height), round(error), round(x), round(y)]),
+      ['name', 'unit', 'height', 'height_error', 'x', 'y'],
+    );
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    link.download = 'da3d-heights.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+}

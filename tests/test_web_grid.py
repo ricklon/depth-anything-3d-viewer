@@ -79,3 +79,24 @@ def test_pictures_without_a_grid_and_bad_input_are_refused():
         measure_grid(picture, [[10, 10], [50, 50], [90, 90], [130, 130]], 5, 3, SQUARE, 470)
     with pytest.raises(GridError, match="inside"):
         measure_grid(picture, [[-5, 10], [50, 10], [50, 50], [10, 50]], 5, 3, SQUARE, 470)
+
+
+@pytest.mark.parametrize("start", range(4))
+def test_camera_position_follows_the_first_click(start):
+    """Any starting corner and direction gives axes that put each clicked corner in place."""
+    picture, corners = grid_picture()
+    for clicks in (np.roll(corners, -start, axis=0), np.roll(corners, -start, axis=0)[[1, 0, 3, 2]]):
+        camera = measure_grid(picture, clicks, 5, 3, SQUARE, 450, exact=True)["camera"]
+        position, rotation = np.array(camera["position"]), np.array(camera["rotation"])
+        rays = np.c_[(clicks - camera["middle"]) / camera["focal"], np.ones(4)] @ rotation.T
+        places = position + rays * (-position[2] / rays[:, 2])[:, None]
+
+        assert position[2] > 0.25
+        np.testing.assert_allclose(places[0], 0, atol=1e-3)
+        np.testing.assert_allclose(places[1, 1:], 0, atol=1e-3)
+        assert places[1, 0] > 0
+
+
+def test_corners_clicked_across_the_block_give_no_camera():
+    picture, corners = grid_picture()
+    assert measure_grid(picture, corners[[0, 2, 1, 3]], 5, 3, SQUARE, 470)["camera"] is None

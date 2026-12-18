@@ -1,6 +1,7 @@
 import { drawDepth } from './colormap.js';
 import { GridCalibration } from './grid.js';
 import { Measurements } from './measurements.js';
+import { PairHeights } from './pair.js';
 import { decodeDepth } from './protocol.js';
 import { DepthScene } from './scene.js';
 import { FrameSource } from './source.js';
@@ -48,6 +49,18 @@ const savedUnit = localStorage.getItem('unit');
 if (savedUnit === 'in' || savedUnit === 'mm') document.querySelector(`input[name=unit][value=${savedUnit}]`).checked = true;
 const measurements = new Measurements({ getCalibration, setCalibration, getUnit, showStatus });
 const grid = new GridCalibration({ getCalibration, setCalibration, getUnit, showStatus, onClose: applySettings });
+const pair = new PairHeights({
+  getUnit,
+  takePicture() {
+    if (!run || !source.draw) throw new Error('Press Start first.');
+    const name = sourceName();
+    const { focal, normal } = getCalibration(name);
+    if (!normal) throw new Error('Close this and use Calibrate from grid for this camera first.');
+    const canvas = source.still();
+    return { canvas, source: name, focal: (focal * canvas.width) / source.canvas.width };
+  },
+  onToggle: () => $('workspace').classList.toggle('pairing', pair.active),
+});
 
 // --- Messages ---------------------------------------------------------------
 
@@ -263,7 +276,7 @@ function applySettings() {
   $('camera-view').hidden = view() !== 'camera';
   $('depth-view').hidden = view() !== 'depth';
   $('overlay').toggleAttribute('hidden', !isFlat() || grid.active);
-  $('grid-open').hidden = $('surface-open').hidden = !isFlat() || !metric || grid.active;
+  $('grid-open').hidden = $('surface-open').hidden = $('pair-open').hidden = !isFlat() || !metric || grid.active;
   if (!isFlat() || !metric) measurements.chooseSurface(false);
   $('reset-view').hidden = isFlat();
   $('measure').hidden = isFlat();
@@ -347,11 +360,15 @@ $('grid-open').onclick = () => {
   grid.open({ depth: latest, source: latestSource, canvas: $('camera-view') });
   applySettings();
 };
-for (const input of document.querySelectorAll('input[name=view]')) input.addEventListener('change', () => grid.close());
+for (const input of document.querySelectorAll('input[name=view]')) {
+  input.addEventListener('change', () => { grid.close(); pair.close(); });
+}
+$('pair-open').onclick = () => pair.open();
 $('units').addEventListener('change', () => {
   localStorage.setItem('unit', getUnit());
   measurements.refresh();
   grid.refresh();
+  pair.refresh();
 });
 $('focal').addEventListener('input', () => {
   const name = sourceName();

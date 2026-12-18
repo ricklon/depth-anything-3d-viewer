@@ -1,10 +1,12 @@
 // Camera, file and test-pattern sources that all draw frames onto one canvas.
 const MAX_SIDE = 480; // Matches the default --max-res of `da3d webcam3d`.
+const MAX_STILL_SIDE = 1920; // The server's limit.
 
 export class FrameSource {
   constructor() {
     this.canvas = document.createElement('canvas');
     this.context = this.canvas.getContext('2d');
+    this.media = null; // The full-size image or video, if any.
     this.draw = null;
     this.release = () => {};
     this.lastTime = -1;
@@ -44,6 +46,7 @@ export class FrameSource {
         image.src = url;
         await image.decode();
         this.#fit(image.naturalWidth, image.naturalHeight);
+        this.media = image;
         this.draw = () => { this.#paint(image); return true; };
         this.release = () => URL.revokeObjectURL(url);
       } else {
@@ -92,6 +95,7 @@ export class FrameSource {
     await video.play();
     this.#fit(video.videoWidth, video.videoHeight);
     this.lastTime = -1;
+    this.media = video;
     this.draw = () => {
       if (video.currentTime === this.lastTime) return false; // No new frame yet.
       this.lastTime = video.currentTime;
@@ -114,9 +118,23 @@ export class FrameSource {
     });
   }
 
+  /** The current picture at full size, for measuring. */
+  still() {
+    const { media, canvas } = this;
+    const width = media?.videoWidth || media?.naturalWidth || canvas.width;
+    const height = media?.videoHeight || media?.naturalHeight || canvas.height;
+    const scale = Math.min(1, MAX_STILL_SIDE / Math.max(width, height));
+    const still = document.createElement('canvas');
+    still.width = Math.round(width * scale);
+    still.height = Math.round(height * scale);
+    still.getContext('2d').drawImage(media ?? canvas, 0, 0, still.width, still.height);
+    return still;
+  }
+
   close() {
     this.release();
     this.release = () => {};
     this.draw = null;
+    this.media = null;
   }
 }

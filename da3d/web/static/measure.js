@@ -103,11 +103,12 @@ export function fromSurface(place, surface, { focal, normal = [0, 0, 1], lift = 
 
 export const formatDepth = (value, metric, unit) => (metric ? formatLength(value, unit) : `${Math.round(value * 100)}% near`);
 
-export function toCsv(rows) {
+const MEASUREMENT_COLUMNS = ['name', 'type', 'source', 'time', 'unit', 'depth', 'width', 'height', 'near', 'far', 'surface_x', 'surface_y', 'surface_height', 'x_px', 'y_px', 'width_px', 'height_px'];
+
+export function toCsv(rows, header = MEASUREMENT_COLUMNS) {
   const cell = (value) => {
     const text = value === undefined || value === null ? '' : String(value);
     return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
-  const header = ['name', 'type', 'source', 'time', 'unit', 'depth', 'width', 'height', 'near', 'far', 'surface_x', 'surface_y', 'surface_height', 'x_px', 'y_px', 'width_px', 'height_px'];
   return [header, ...rows].map((row) => row.map(cell).join(',')).join('\r\n');
 }

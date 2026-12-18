@@ -25,9 +25,15 @@ class FakeEstimator:
         return DepthPrediction(depth=depth, semantics=semantics)
 
 
-def grid_picture(focal=450.0, tilt=15.0, distance=0.3, size=(480, 360), square=0.0254):
+def grid_picture(
+    focal=450.0, tilt=15.0, distance=0.3, size=(480, 360), square=0.0254, move=(0, 0), marks=()
+):
     """Draw a mat of squares seen by a known camera. Returns the picture and the pixel
-    corners of a block 5 squares across and 3 down."""
+    corners of a block 5 squares across and 3 down.
+
+    move slides the camera, in metres. marks are points (x, y, height) in metres from the
+    block's first corner; their pixels are added to the returned corners.
+    """
     width, height = size
     count, pixels = 24, 40
     mat = np.full((count * pixels + 1,) * 2, 215, np.uint8)
@@ -37,10 +43,16 @@ def grid_picture(focal=450.0, tilt=15.0, distance=0.3, size=(480, 360), square=0
     camera = np.array([[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1]])
     rotation = cv2.Rodrigues(np.array([np.radians(tilt), 0, 0.05]))[0]
     middle = np.array([count / 2, count / 2, 0]) * square
-    pose = np.c_[rotation[:, :2], np.array([0, 0, distance]) - rotation @ middle]
+    pose = np.c_[rotation[:, :2], np.array([*move, distance]) - rotation @ middle]
     homography = camera @ pose @ np.diag([square / pixels, square / pixels, 1])
     picture = cv2.warpPerspective(mat, homography, size, flags=cv2.INTER_AREA, borderValue=215)
     noise = np.random.default_rng(0).normal(0, 3, picture.shape)
     picture = np.clip(cv2.GaussianBlur(picture, (3, 3), 0) + noise, 0, 255).astype(np.uint8)
     block = np.array([[10, 10], [15, 10], [15, 13], [10, 13]], float) * pixels
-    return picture, cv2.perspectiveTransform(block[None], homography)[0]
+    corners = cv2.perspectiveTransform(block[None], homography)[0]
+    for x, y, height_above in marks:
+        # Mat axes run right and down, so height is towards negative z.
+        place = rotation @ [10 * square + x, 10 * square + y, -height_above] + pose[:, 2]
+        seen = camera @ place
+        corners = np.vstack([corners, seen[:2] / seen[2]])
+    return picture, corners

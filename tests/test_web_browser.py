@@ -379,3 +379,88 @@ def test_calibrating_from_a_grid(page, tmp_path):
     expect(page.locator("#focal-value")).to_have_text(re.compile(r"^4[45]\d px$"))
     drag(page, [0.5, 0.5])
     expect(cells(page).nth(2)).to_have_text(re.compile(r"^(29|30)\d mm$"))
+
+
+def test_heights_from_two_pictures(page, tmp_path):
+    """Two views 100 mm apart recover heights that neither the model nor one view can."""
+    marks = [(0.05, 0.03, 0.05), (0.09, 0.05, 0.012), (0.03, 0.06, 0.0)]
+    pictures = {
+        "one.png": grid_picture(609, 12, 0.3, (640, 480), move=(0.05, 0), marks=marks),
+        "two.png": grid_picture(609, 5, 0.31, (640, 480), move=(-0.05, 0.01), marks=marks),
+    }
+    page.locator("label:has(> input[value=camera])").click()
+    page.evaluate("document.querySelector('#metric').click()")
+    for index, (name, (picture, places)) in enumerate(pictures.items()):
+        cv2.imwrite(str(tmp_path / name), picture)
+        page.evaluate(
+            """name => {
+                const saved = JSON.parse(localStorage.getItem('calibrations') ?? '{}');
+                saved[name] = { scale: 1, focal: 456.75, normal: [0, 0, 1] };
+                localStorage.setItem('calibrations', JSON.stringify(saved));
+            }""",
+            name,
+        )
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#measure")
+    place = """(svg, [x, y]) => {
+        const p = new DOMPoint(x + 0.5, y + 0.5).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+    }"""
+
+    def click(picture, at):
+        page.mouse.click(*page.locator(".pair-view svg").nth(picture).evaluate(place, list(at)))
+
+    page.click("#pair-open")
+    for index, name in enumerate(pictures):
+        page.set_input_files("#file", tmp_path / name)
+        expect(page.locator("#stats")).to_contain_text("fps")
+        page.get_by_role("button", name=f"Take picture {index + 1}").click()
+        expect(page.get_by_role("button", name=f"Retake picture {index + 1}")).to_be_visible()
+    for index, (_, places) in enumerate(pictures.values()):
+        for corner in places[:4].tolist():
+            click(index, corner)
+    page.click("#pair-submit")
+    expect(page.locator("#pair-message")).to_contain_text("Grids matched")
+
+    views = [places for _, places in pictures.values()]
+    for mark in range(len(marks)):
+        click(0, views[0][4 + mark])
+        expect(page.locator(".pair-view .guide")).to_be_attached()
+        click(1, views[1][4 + mark])
+    rows = page.locator("#pair-rows-body tr")
+    expect(rows).to_have_count(3)
+    for row, (x, y, height) in zip(rows.all(), marks):
+        text = row.locator("td").nth(2).inner_text().replace("−", "-")
+        assert float(text.split()[0]) == pytest.approx(height * 1000, abs=1.5)
+        seen = row.locator("td").nth(4).inner_text().replace("−", "-").replace(" mm", "").split(",")
+        assert [float(v) for v in seen] == pytest.approx([x * 1000, -y * 1000], abs=1.5)
+
+    click(0, views[0][4])
+    click(1, views[1][4] + [0, 40])
+    expect(page.locator("#pair-message")).to_contain_text("does not match")
+    expect(rows).to_have_count(3)
+
+
+def test_switching_source_mid_frame_keeps_working(page, monkeypatch):
+    """The old connection can vanish while its last frame is still being processed."""
+    infer = FakeEstimator.infer_depth
+    monkeypatch.setattr(
+        FakeEstimator, "infer_depth", lambda self, image: time.sleep(0.06) or infer(self, image)
+    )
+    begin(page, "pattern")
+    for _ in range(6):
+        page.set_input_files("#file", TEST_IMAGE)
+        page.wait_for_timeout(150)
+        expect(page.locator("#status")).not_to_contain_text("Lost the connection")
+    expect(page.locator("#stats")).to_contain_text("fps")
+
+
+def test_two_pictures_need_a_calibrated_camera(page):
+    begin(page, "pattern")
+    page.click("#measure")
+    page.click("#pair-open")
+    page.get_by_role("button", name="Take picture 1").click()
+    expect(page.locator("#pair-message")).to_contain_text("Calibrate from grid")
+    page.get_by_role("button", name="Close").click()
+    expect(page.locator("#overlay")).to_be_visible()

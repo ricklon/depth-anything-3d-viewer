@@ -78,6 +78,7 @@
       <p id="empty">Choose a source and press Start.</p>
       <div class="stage-actions">
         <button id="grid-open" type="button">Calibrate from grid</button>
+        <button id="pair-open" type="button">Heights from 2 pictures</button>
         <button id="surface-open" type="button">Set surface</button>
         <button id="measure" type="button">Measure</button>
         <button id="reset-view" type="button">Reset view</button>
@@ -85,8 +86,32 @@
       </div>
     </section>
 
+    <section id="pair" hidden aria-labelledby="pair-title">
+      <div class="pair-views">
+        <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 1"></svg><button type="button">Take picture 1</button></div>
+        <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 2"></svg><button type="button">Take picture 2</button></div>
+      </div>
+      <form id="pair-form" class="panel-form" autocomplete="off">
+        <h2 id="pair-title">Heights from 2 pictures</h2>
+        <label>Squares across <input id="pair-columns" type="number" min="1" max="60" value="5" required></label>
+        <label>Squares down <input id="pair-rows" type="number" min="1" max="60" value="3" required></label>
+        <label>Size of one square <input id="pair-square" type="text" size="8"></label>
+        <button id="pair-submit" class="primary" disabled>Match grids</button>
+        <button id="pair-restart" type="button">Click corners again</button>
+        <button id="pair-close" type="button">Close</button>
+        <p id="pair-message" role="status"></p>
+      </form>
+      <div id="pair-results" hidden>
+        <table>
+          <thead><tr><th>#</th><th>Name</th><th>Height above grid</th><th>If a click is 1 pixel off</th><th>X, Y from corner 1</th>
+            <th><button id="pair-download" type="button">Download CSV</button></th></tr></thead>
+          <tbody id="pair-rows-body"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section id="grid-panel" hidden aria-labelledby="grid-title">
-      <form id="grid-form" autocomplete="off">
+      <form id="grid-form" class="panel-form" autocomplete="off">
         <h2 id="grid-title">Calibrate from grid</h2>
         <label>Squares across <input id="grid-columns" type="number" min="1" max="60" value="5" required></label>
         <label>Squares down <input id="grid-rows" type="number" min="1" max="60" value="3" required></label>
@@ -145,6 +170,7 @@
     </form>
   </dialog>
 
+  <canvas id="loupe" width="150" height="150" hidden></canvas>
   <input id="file" type="file" accept="image/*,video/*" hidden>
 </body>
 </html>

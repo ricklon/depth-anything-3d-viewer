@@ -95,6 +95,26 @@ where it was made. Do not rely on it where accuracy matters for safety or fit.
 more than 10 mm out, so one correction cannot fix every object. Use heights to compare clearly
 different distances, not to measure parts.
 
+### Accurate heights from two pictures
+
+**Heights from 2 pictures** does not use the depth model. Tall points shift more than low ones when
+the camera moves, and the grid turns that shift into a height.
+
+1. Calibrate each camera you will use with **Calibrate from grid**, entering a tape-measured
+   distance. A focal length that is 5% out makes heights about 5% out.
+2. Press **Heights from 2 pictures**, then **Take picture 1**.
+3. Keep the objects still. Move the camera about 100 mm sideways, at a similar distance, and take
+   picture 2. A second calibrated camera works too: choose it under **Source** and press **Start**.
+4. Click the four corners of the same block in both pictures, going around it. Start at the same
+   corner and go the same way in both. Avoid a square block, because a mix-up cannot be detected.
+5. Enter the block's size and press **Match grids**.
+6. Click a sharp corner or mark in picture 1, then the same one in picture 2. It lies on the dashed
+   line. The magnifier helps you click exactly.
+
+Height is measured from the grid. The table also shows how far the height would move if a click
+were one pixel off; moving the camera further reduces it. Pick points that look the same from both
+sides: rounded edges and shiny surfaces do not.
+
 Distance is measured straight out from the camera, not along a slant to the edges of the picture.
 A box's size assumes the object faces the camera, and its distance comes from the middle of the box.
 Without metric depth, readings only compare near and far within one frame.

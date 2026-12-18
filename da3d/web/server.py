@@ -122,6 +122,7 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
         square: float = Query(gt=0, le=10, allow_inf_nan=False),
         focal: float = Query(ge=50, le=10000, allow_inf_nan=False),
         distance: float | None = Query(None, gt=0, le=100, allow_inf_nan=False),
+        exact: bool = False,
     ) -> dict:
         """Measure a square grid in the posted picture. Expected failures return an error."""
         if not _same_origin(request):
@@ -138,7 +139,7 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
             raise HTTPException(400, "Malformed grid request") from error
         try:
             return await run_in_threadpool(
-                measure_grid, frame, points, columns, rows, square, focal, distance
+                measure_grid, frame, points, columns, rows, square, focal, distance, exact
             )
         except GridError as error:
             return {"error": str(error)}
@@ -156,8 +157,8 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
         if previous is not None:
             try:
                 await previous.close(CLOSE_REPLACED)
-            except RuntimeError:
-                pass  # It was already closing.
+            except (RuntimeError, WebSocketDisconnect):
+                pass  # It was already closing, or its page had gone.
 
         sequence = 0
         try:

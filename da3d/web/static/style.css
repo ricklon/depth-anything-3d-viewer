@@ -87,10 +87,26 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
 #grid-overlay .found { fill: #3ddc84; stroke: none; }
 #grid-overlay .clicked { fill: none; }
 #grid-panel { flex: none; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--line); }
-#grid-form { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
-#grid-form h2, #grid-form p { flex-basis: 100%; margin: 0; }
-#grid-form input[type=number] { width: 60px; }
-#grid-message { min-height: 3em; color: var(--text); }
-#grid-message.error { color: var(--error); }
+.panel-form { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.panel-form h2, .panel-form p { flex-basis: 100%; margin: 0; }
+.panel-form input[type=number] { width: 60px; }
+.panel-form p { min-height: 3em; color: var(--text); }
+.panel-form p.error { color: var(--error); }
 #surface-hint { background: var(--accent); color: #1b1206; }
 .overlay .surface { stroke: #3ddc84; }
+#workspace.pairing > :not(#pair) { display: none; }
+#pair { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+.pair-views { flex: 1; min-height: 200px; display: flex; gap: 2px; background: #0c0d0f; }
+.pair-view { position: relative; flex: 1; min-width: 0; }
+.pair-view canvas { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 48px); object-fit: contain; }
+.pair-view svg { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 48px); cursor: crosshair; touch-action: none; user-select: none; }
+.pair-view button { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); }
+.pair-view path, .pair-view line { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.pair-view .point { stroke: #ff5ad1; }
+.pair-view .guide { stroke: #ff5ad1; stroke-dasharray: 6 5; }
+.pair-view .found { fill: #3ddc84; }
+.pair-view text { fill: #fff; font-weight: 600; paint-order: stroke; stroke: #000; stroke-width: 3px; pointer-events: none; }
+#pair-form { padding: 10px 14px; border-top: 1px solid var(--line); }
+#pair-results { flex: none; max-height: 30%; overflow: auto; padding: 0 14px 8px; }
+#pair-results th:last-child { text-align: right; }
+#loupe { position: fixed; z-index: 10; border: 2px solid var(--accent); border-radius: 8px; pointer-events: none; }

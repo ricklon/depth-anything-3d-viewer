@@ -24,7 +24,8 @@ class GridError(ValueError):
 
 def _clockwise(corners: np.ndarray) -> np.ndarray:
     """Order four corners clockwise from the top left, however they were clicked."""
-    hull = cv2.convexHull(corners.astype(np.float32), clockwise=True)[:, 0]
+    # OpenCV's clockwise assumes y points up; in pictures it points down.
+    hull = cv2.convexHull(corners.astype(np.float32), clockwise=False)[:, 0]
     if len(hull) != 4 or cv2.contourArea(hull) < 100:
         raise GridError("Those points do not form a block. Start over and click its four corners.")
     return np.roll(hull, -int(np.argmin(hull.sum(axis=1))), axis=0)
@@ -61,7 +62,7 @@ def _find_corners(gray, strength, clicked, columns, rows):
         spacing = np.minimum(
             np.linalg.norm(steps - guess, axis=1), np.linalg.norm(downs - guess, axis=1)
         )
-        window = int(np.clip(np.median(spacing) / 5, 3, 10))
+        window = int(np.clip(np.median(spacing) / 5, 3, 16))
         edge = window + 2
         visible = (
             (guess >= edge).all(axis=1)
@@ -118,7 +119,12 @@ def _fit_camera(grid, found, centre, focal, lens: bool, fixed: bool):
         )[0][:, 0]
         return (seen - found).ravel()
 
-    _, rotation, translation = cv2.solvePnP(points, found, matrix(focal), None)
+    # Seen nearly straight on, a flat grid has two likely poses; start from the better one.
+    _, rotations, translations, errors = cv2.solvePnPGeneric(
+        points, found, matrix(focal), None, flags=cv2.SOLVEPNP_IPPE
+    )
+    best = int(np.argmin(errors))
+    rotation, translation = rotations[best], translations[best]
     first = np.r_[rotation.ravel(), translation.ravel()]
     if not fixed:
         first = np.r_[first, focal] if not lens else np.r_[first, focal, 0.0]
@@ -132,6 +138,32 @@ def _fit_camera(grid, found, centre, focal, lens: bool, fixed: bool):
     return f, cv2.Rodrigues(rotation)[0], translation, rms, error
 
 
+def _camera_on_grid(clicks, block, focal, centre, rotation, translation, square) -> dict:
+    """Describe the camera in axes fixed to the grid, so that two pictures can be compared.
+
+    The first click is the origin, x runs towards the second, and z is height.
+    """
+    rays = np.c_[(clicks - centre) / focal, np.ones(len(clicks))]
+    normal = rotation[:, 2]
+    on_plane = rays * (normal @ translation / (rays @ normal))[:, None]
+    first, second = np.round((on_plane[:2] - translation) @ rotation)[:, :2]
+    side = second - first
+    if np.count_nonzero(side) != 1 or np.abs(side).sum() not in block:
+        return {"camera": None, "firstSide": None}  # Clicked across the block, not around it.
+    along = np.r_[side / np.linalg.norm(side), 0]
+    up = np.array([0.0, 0.0, -1.0])  # Grid axes run right and down, so z points away.
+    axes = np.array([along, np.cross(up, along), up])
+    return {
+        "firstSide": int(np.abs(side).sum()),
+        "camera": {
+            "focal": float(focal),
+            "middle": list(centre),
+            "position": (axes @ (-rotation.T @ translation - np.r_[first, 0]) * square).tolist(),
+            "rotation": (axes @ rotation.T).tolist(),
+        },
+    }
+
+
 def measure_grid(
     image: np.ndarray,
     corners,
@@ -140,6 +172,7 @@ def measure_grid(
     square: float,
     focal: float,
     distance: float | None = None,
+    exact: bool = False,
 ) -> dict:
     """Measure a flat grid from the four clicked corners of a block of squares.
 
@@ -147,6 +180,7 @@ def measure_grid(
     measure it; sizes on the grid are still right then, but distance follows the guess.
     distance, if known, is a real measurement in metres from the lens to the grid at the
     middle of the picture. It fixes the focal length better than perspective can.
+    exact means focal is already known, so it is not measured again.
     plane gives distance at any pixel: 1 / (a * x + b * y + c), in metres.
     """
     gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -154,6 +188,7 @@ def measure_grid(
     clicked = np.asarray(corners, np.float32)
     if not ((clicked >= 0) & (clicked < [width, height])).all():
         raise GridError("Click corners inside the picture.")
+    in_order = clicked
     clicked = _clockwise(clicked)
     crossings = cv2.cornerMinEigenVal(cv2.GaussianBlur(gray, (3, 3), 0), 9)
 
@@ -163,7 +198,7 @@ def measure_grid(
     for across, down in {(columns, rows), (rows, columns)}:
         sides = np.linalg.norm(clicked - np.roll(clicked, -1, axis=0), axis=1)
         spacing = min(sides[[0, 2]].min() / across, sides[[1, 3]].min() / down)
-        for start in (clicked, _snap(gray, crossings, clicked, min(12, spacing * 0.3))):
+        for start in (clicked, _snap(gray, crossings, clicked, min(width / 40, spacing * 0.3))):
             typical = np.median([crossings[int(y), int(x)] for x, y in start])
             strength = np.minimum(cv2.dilate(crossings, np.ones((5, 5))), typical)
             attempts.append(_find_corners(gray, strength, start, across, down))
@@ -186,6 +221,8 @@ def measure_grid(
 
     measured = False
     try:
+        if exact:
+            raise ValueError("The focal length is given")
         value, rotation, translation, rms, error = _fit_camera(
             grid, found, centre, start, lens=False, fixed=False
         )
@@ -222,10 +259,11 @@ def measure_grid(
     c = normal[2] / offset - a * centre[0] - b * centre[1]
     return {
         "focal": float(value),
-        "focalMeasured": measured or bool(distance),
+        "focalMeasured": measured or exact or bool(distance),
         "distance": float(1 / (a * centre[0] + b * centre[1] + c)),
         "tilt": float(tilt),
         "plane": [float(a), float(b), float(c)],
         "corners": found.round(2).tolist(),
         "rms": rms,
+        **_camera_on_grid(in_order, (columns, rows), value, centre, rotation, translation, square),
     }
