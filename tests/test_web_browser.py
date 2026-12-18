@@ -356,6 +356,7 @@ def test_calibrating_from_a_grid(page, tmp_path):
     expect(page.locator("#stats")).to_contain_text("fps")
     page.click("#measure")
     expect(page.locator("#stats")).to_contain_text("3.00 m")
+    expect(page.locator("#calibrated")).to_be_hidden()
     page.click("#grid-open")
     place = """(svg, [x, y]) => {
         const p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
@@ -379,6 +380,7 @@ def test_calibrating_from_a_grid(page, tmp_path):
     expect(page.locator("#grid-panel")).to_be_hidden()
     expect(page.locator("#status")).to_contain_text("Calibrated mat.png")
     expect(page.locator("#focal-value")).to_have_text(re.compile(r"^4[45]\d px$"))
+    expect(page.locator("#calibrated")).to_be_visible()
     drag(page, [0.5, 0.5])
     expect(cells(page).nth(2)).to_have_text(re.compile(r"^(29|30)\d mm$"))
 

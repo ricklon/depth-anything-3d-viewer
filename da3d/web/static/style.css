@@ -113,3 +113,4 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
 .pair-view .block { stroke-dasharray: 3 3; opacity: .8; }
 @container (max-aspect-ratio: 1) { .pair-views { flex-direction: column; } }
 #pair-results [aria-invalid=true] { border-color: var(--error); }
+#calibrated { margin: 0; font-size: 12px; color: #3ddc84; }

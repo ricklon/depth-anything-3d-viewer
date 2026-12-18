@@ -272,6 +272,7 @@ function applySettings() {
   $('focal-value').textContent = `${$('focal').value} px`;
   $('depth-scale-row').hidden = metric;
   $('focal-row').hidden = !metric;
+  $('calibrated').hidden = !metric || !getCalibration(sourceName()).normal;
   $('view').hidden = isFlat();
   $('camera-view').hidden = view() !== 'camera';
   $('depth-view').hidden = view() !== 'depth';
