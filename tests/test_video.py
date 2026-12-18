@@ -77,3 +77,56 @@ def test_open_webcam_releases_cameras_that_deliver_no_frames(fake_camera, monkey
 
     assert open_webcam(0) is None
     assert [capture.calls[-1] for capture in fake_camera.instances] == ["release"] * 3
+
+
+@pytest.fixture
+def linux_camera(monkeypatch, tmp_path):
+    """Pretend to be Linux with a controllable clock and device node."""
+    device = tmp_path / "video0"
+    device.touch()
+    clock = [0.0]
+    monkeypatch.setattr(video.sys, "platform", "linux")
+    monkeypatch.setattr(video, "_camera_device", lambda camera_id: device)
+    monkeypatch.setattr(video.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(video.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    return device, clock
+
+
+def test_open_webcam_retries_busy_camera_until_it_opens(linux_camera, monkeypatch):
+    results = [None, None, "camera"]
+    monkeypatch.setattr(video, "_try_open_webcam", lambda camera_id: results.pop(0))
+
+    assert open_webcam(0) == "camera"
+    assert results == []
+
+
+def test_open_webcam_gives_up_on_camera_that_stays_busy(linux_camera, monkeypatch, capsys):
+    _, clock = linux_camera
+    monkeypatch.setattr(video, "_try_open_webcam", lambda camera_id: None)
+
+    assert open_webcam(0) is None
+    assert clock[0] == pytest.approx(video.CAMERA_RETRY_SECONDS)
+    assert "connected but busy" in capsys.readouterr().out
+
+
+def test_open_webcam_does_not_wait_for_missing_camera(linux_camera, monkeypatch):
+    device, clock = linux_camera
+    device.unlink()
+    monkeypatch.setattr(video, "_try_open_webcam", lambda camera_id: None)
+
+    assert open_webcam(0) is None
+    assert clock[0] == 0.0
+
+
+def test_open_webcam_waits_for_camera_that_resets(linux_camera, monkeypatch):
+    device, _ = linux_camera
+
+    def reset_then_open(camera_id):
+        if device.exists():
+            device.unlink()
+            return None
+        return "camera"
+
+    monkeypatch.setattr(video, "_try_open_webcam", reset_then_open)
+
+    assert open_webcam(0) == "camera"

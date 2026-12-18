@@ -1,8 +1,13 @@
 """Video processing utilities."""
 
 import sys
+import time
+from pathlib import Path
 
 import cv2
+
+CAMERA_RETRY_SECONDS = 10.0
+CAMERA_RETRY_INTERVAL = 0.5
 
 
 def encoder_safe_size(width: int, height: int) -> tuple[int, int]:
@@ -13,7 +18,38 @@ def encoder_safe_size(width: int, height: int) -> tuple[int, int]:
 
 
 def open_webcam(camera_id: int) -> cv2.VideoCapture | None:
-    """Open a webcam that is confirmed to deliver frames, or return None."""
+    """Open a webcam that is confirmed to deliver frames, or return None.
+
+    On Linux a connected camera can be briefly unavailable. Two cameras starting
+    together over USB/IP can even make one reset, which removes its device node
+    for about a second, so keep trying for a few seconds.
+    """
+    connected = sys.platform.startswith("linux") and _camera_device(camera_id).exists()
+    deadline = time.monotonic() + CAMERA_RETRY_SECONDS
+    announced = False
+    while True:
+        capture = _try_open_webcam(camera_id)
+        if capture is not None:
+            return capture
+        # OpenCV does not report why opening failed. Only wait for a camera that
+        # was present to begin with.
+        if not connected:
+            return None
+        if time.monotonic() >= deadline:
+            print(f"Camera {camera_id} is connected but busy or not sending video.")
+            return None
+        if not announced:
+            print(f"Camera {camera_id} is busy; retrying for {CAMERA_RETRY_SECONDS:.0f} seconds...")
+            announced = True
+        time.sleep(CAMERA_RETRY_INTERVAL)
+
+
+def _camera_device(camera_id: int) -> Path:
+    return Path(f"/dev/video{camera_id}")
+
+
+def _try_open_webcam(camera_id: int) -> cv2.VideoCapture | None:
+    """Try each suitable backend once."""
     backends = [(cv2.CAP_ANY, "Auto")]
     if sys.platform == "win32":
         backends = [
