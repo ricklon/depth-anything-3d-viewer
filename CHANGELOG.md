@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Metric checkpoint download links
 
 ### Changed
+- Webcam commands request MJPG on Linux, about 2.5x faster over USB/IP into WSL
 - Upgraded to PyTorch 2.13, NumPy 2 and Open3D 0.20 (clears all known dependency advisories)
 - Removed the `xformers` extra; DA3 installs require `uv`, which applies the dependency overrides
 - **Breaking**: Default `depth_scale` changed from 100.0 to 0.5

@@ -55,7 +55,7 @@ from da3d.config import (
 from da3d.estimators.vda_estimator import VDAEstimator
 from da3d.estimators.da3_estimator import DA3Estimator
 from da3d.realtime import LatestInferenceWorker
-from da3d.video import encoder_safe_size
+from da3d.video import encoder_safe_size, open_webcam
 
 def get_estimator(args, streaming=False):
     """Factory to get the correct estimator."""
@@ -291,31 +291,8 @@ def webcam_command(args):
     # Let's adapt the loop below.
 
 
-    # Open webcam - try different backends for Windows compatibility
-    cap = None
-    backends = [
-        (cv2.CAP_DSHOW, "DirectShow"),
-        (cv2.CAP_MSMF, "Media Foundation"),
-        (cv2.CAP_ANY, "Auto"),
-    ]
-
-    for backend, name in backends:
-        print(f"Trying {name} backend...")
-        cap = cv2.VideoCapture(args.camera_id, backend)
-        if cap.isOpened():
-            # Test if we can actually read a frame
-            ret, test_frame = cap.read()
-            if ret:
-                print(f"[OK] Successfully opened camera using {name}")
-                break
-            else:
-                print(f"  {name} opened but couldn't read frames")
-                cap.release()
-                cap = None
-        else:
-            print(f"  {name} failed to open")
-
-    if cap is None or not cap.isOpened():
+    cap = open_webcam(args.camera_id)
+    if cap is None:
         print(f"\nError: Could not open camera {args.camera_id} with any backend")
         print("Please check:")
         print("  1. Camera is connected and not in use by another application")
@@ -1205,27 +1182,8 @@ def webcam3d_command(args):
     # Load streaming model
     estimator = get_estimator(args, streaming=True)
 
-    # Open webcam
-    cap = None
-    backends = [
-        (cv2.CAP_DSHOW, "DirectShow"),
-        (cv2.CAP_MSMF, "Media Foundation"),
-        (cv2.CAP_ANY, "Auto"),
-    ]
-
-    for backend, name in backends:
-        print(f"Trying {name} backend...")
-        cap = cv2.VideoCapture(args.camera_id, backend)
-        if cap.isOpened():
-            ret, test_frame = cap.read()
-            if ret:
-                print(f"[OK] Successfully opened camera using {name}")
-                break
-            else:
-                cap.release()
-                cap = None
-
-    if cap is None or not cap.isOpened():
+    cap = open_webcam(args.camera_id)
+    if cap is None:
         print(f"\nError: Could not open camera {args.camera_id}")
         sys.exit(1)
 
