@@ -4,7 +4,7 @@ Complete installation and setup instructions for Depth-Anything-3D Viewer.
 
 ## Prerequisites
 
-- Python 3.11 or 3.12. Python 3.13 is not supported because Open3D does not publish compatible wheels yet.
+- Python 3.11 or 3.12. Python 3.13 has not been tested with this package yet.
 - NVIDIA GPU with CUDA support (recommended) or CPU
 - Git
 

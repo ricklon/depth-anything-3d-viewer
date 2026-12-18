@@ -643,16 +643,11 @@ This will check:
 - Model checkpoints
 - Optional dependencies
 
-### Installation issues with xformers (Windows)
+### Errors mentioning xformers or mslk
 
-If you see build errors related to `xformers` during `uv sync`:
-
-**Solution:** xformers is now optional and not required for this package. The package will install without it.
-
-If you specifically need xformers for optimization, install it separately after the main installation:
+xformers is not needed and breaks inference unless `mslk` is also installed. Remove it:
 ```bash
-uv pip install xformers --index-url https://download.pytorch.org/whl/cu121
-# Note: uv pip is used here as xformers requires special index configuration
+uv pip uninstall xformers
 ```
 
 ### 3D viewer window not appearing

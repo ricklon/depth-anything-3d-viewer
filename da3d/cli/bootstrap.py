@@ -83,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--python",
         default="3.12",
-        help="Python version to use for uv sync/run. Open3D currently supports 3.12, not 3.13.",
+        help="Python version to use for uv sync/run. 3.13 is untested.",
     )
     parser.add_argument(
         "--vendor-dir",

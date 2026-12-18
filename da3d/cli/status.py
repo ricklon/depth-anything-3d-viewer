@@ -141,7 +141,6 @@ def show_status():
         ("depth_anything_3", "DA3 high-quality capture"),
         ("pyvirtualcam", "Virtual camera output"),
         ("gradio", "Web demo interface"),
-        ("xformers", "Attention optimizations"),
     ]
 
     optional_status = {}

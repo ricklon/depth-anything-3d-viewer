@@ -24,11 +24,11 @@ classifiers = [
 ]
 
 dependencies = [
-    "torch>=2.0.0",
-    "torchvision>=0.15.0",
+    "torch>=2.13,<2.14",
+    "torchvision>=0.28,<0.29",
     "opencv-python>=4.8.0",
-    "numpy>=1.24.0,<2.0.0",
-    "open3d>=0.18.0",
+    "numpy>=2.0,<3",
+    "open3d>=0.20",
     "scipy>=1.11.0",
     "matplotlib>=3.7.0",
     "einops>=0.8.1",
@@ -50,9 +50,7 @@ demo = [
 ]
 da3 = [
     "depth-anything-3 @ git+https://github.com/ByteDance-Seed/Depth-Anything-3",
-]
-xformers = [
-    "xformers>=0.0.27,<0.0.28",
+    "addict>=2.4",  # imported by depth-anything-3 but not declared by it
 ]
 dev = [
     "pytest>=7.0.0",
@@ -64,7 +62,6 @@ all = [
     "mss>=9.0.0",
     "pyvirtualcam>=0.10.0",
     "gradio>=4.0.0",
-    "xformers>=0.0.23",
 ]
 
 [project.urls]
@@ -114,7 +111,10 @@ markers = [
 
 [tool.uv]
 # UV-specific configuration for dependency resolution
-index-strategy = "unsafe-best-match"
+override-dependencies = [
+    "numpy>=2.0,<3",
+    "xformers; sys_platform == 'never'",
+]
 
 [dependency-groups]
 dev = [

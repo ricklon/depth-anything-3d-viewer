@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Better default depth scaling (0.5 instead of 100.0) with new scaling system
 
 ### Changed
+- Upgraded to PyTorch 2.13, NumPy 2 and Open3D 0.20 (clears all known dependency advisories)
+- Removed the `xformers` extra; DA3 installs require `uv`, which applies the dependency overrides
 - **Breaking**: Default `depth_scale` changed from 100.0 to 0.5
 - **Breaking**: Z-depth now scales proportionally to image dimensions
 - Depth scale now represents fraction of image width (1.0 = half width)

@@ -22,10 +22,10 @@ If CUDA is **not available**, follow the steps below.
 
 ## Quick GPU Setup (Recommended)
 
-The project is now configured to automatically use CUDA 12.1 when you sync:
+The project is now configured to automatically use CUDA 13.0 when you sync:
 
 ```bash
-# Sync with GPU support (CUDA 12.1)
+# Sync with GPU support (CUDA 13.0)
 uv sync
 
 # Verify GPU is working
@@ -38,39 +38,23 @@ GPU: NVIDIA GeForce RTX 3080
 ```
 (or your GPU model)
 
-**Note:** `xformers` is now an optional dependency. If you need it for optimization, install with:
-```bash
-uv pip install xformers --index-url https://download.pytorch.org/whl/cu121
-```
+**Note:** Do not install `xformers`. Current versions fail at inference without the separate
+`mslk` package, and gave no speedup with PyTorch 2.13 when benchmarked.
 
 ## Manual GPU Installation
 
 If the automatic setup doesn't work, install manually:
 
-### Option 1: CUDA 12.1 (Recommended for most GPUs)
+### Option 1: CUDA 13.0 (Recommended, recent drivers)
 
 ```bash
-# Install CUDA-enabled PyTorch
-uv pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu121
-
-# Optional: Install xformers for attention optimizations
-uv pip install xformers --index-url https://download.pytorch.org/whl/cu121
+uv pip install "torch==2.13.*" "torchvision==0.28.*" --index-url https://download.pytorch.org/whl/cu130
 ```
 
-### Option 2: CUDA 11.8 (For older drivers)
+### Option 2: CUDA 12.6 (Older drivers)
 
 ```bash
-# Update pyproject.toml [tool.uv.index] url to cu118
-# Then install
-uv pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu118
-```
-
-### Option 3: CUDA 12.4 (Latest, for newest GPUs)
-
-```bash
-# Update pyproject.toml [tool.uv.index] url to cu124
-# Then install
-uv pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu124
+uv pip install "torch==2.13.*" "torchvision==0.28.*" --index-url https://download.pytorch.org/whl/cu126
 ```
 
 ## Verify GPU Acceleration
@@ -131,20 +115,13 @@ uv run da3d screen3d-viewer --subsample 4 --max-res 320
 nvidia-smi
 
 # Install matching PyTorch version
-# For CUDA 12.x shown in nvidia-smi:
-uv pip install torch torchvision xformers --index-url https://download.pytorch.org/whl/cu121
+# For CUDA 12.6-12.x shown in nvidia-smi (use cu130 for 13.x):
+uv pip install "torch==2.13.*" "torchvision==0.28.*" --index-url https://download.pytorch.org/whl/cu126
 ```
 
-### xFormers installation issues (Windows)
+### Errors mentioning xformers or mslk
 
-xFormers is now **optional** as it's not used by default. If you need it:
-
-```bash
-# Install pre-built wheel from PyTorch index
-uv pip install xformers --index-url https://download.pytorch.org/whl/cu121
-```
-
-If you see build errors, skip xformers - it's not required for this package.
+Remove xformers; this package does not need it: `uv pip uninstall xformers`
 
 ## Optimal GPU Settings for Streaming
 
