@@ -158,7 +158,8 @@ def test_grid_endpoint_measures_and_explains_failures(client):
     picture, corners = grid_picture()
 
     assert grid_request(client, picture, corners).json()["focal"] == pytest.approx(450, rel=0.03)
-    assert "number of squares" in grid_request(client, picture, corners, columns=4).json()["error"]
+    error = grid_request(client, picture, corners, columns=4).json()["error"]
+    assert "5 across and 3 down, not 4 and 3" in error
 
 
 def test_grid_endpoint_rejects_other_sites_and_bad_requests(client):

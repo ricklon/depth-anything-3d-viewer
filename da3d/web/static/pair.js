@@ -92,7 +92,7 @@ export class PairHeights {
           + `Use the same block, starting corner and direction in both pictures. Next: corner ${view.clicks.length + 1}.`;
       }
     }
-    if (!this.#ready) return 'Enter the block’s size, then press Match grids.';
+    if (!this.#ready) return 'Count the squares inside your 4 clicks, enter them, then press Match grids.';
     if (this.pending) return 'Now click the same point in picture 2. It lies on the dashed line. Esc cancels.';
     return `Grids matched. The camera moved ${formatLength(distanceBetween(first.camera, second.camera), this.getUnit())}. `
       + 'Click a sharp corner or mark in picture 1.';

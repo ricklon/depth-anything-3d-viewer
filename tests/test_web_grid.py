@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from web_fakes import grid_picture
 
-from da3d.web.grid import GridError, measure_grid
+from da3d.web.grid import GridError, measure_grid, suggest_count
 
 SQUARE = 0.0254
 
@@ -100,3 +100,17 @@ def test_camera_position_follows_the_first_click(start):
 def test_corners_clicked_across_the_block_give_no_camera():
     picture, corners = grid_picture()
     assert measure_grid(picture, corners[[0, 2, 1, 3]], 5, 3, SQUARE, 470)["camera"] is None
+
+
+@pytest.mark.parametrize("columns, rows", [(5, 3), (1, 1), (2, 2), (2, 3)])
+def test_the_count_is_suggested_from_the_clicks(columns, rows):
+    picture, corners = grid_picture()
+    top_left, top_right, _, bottom_left = corners
+    across, down = (top_right - top_left) / 5, (bottom_left - top_left) / 3
+    block = [
+        top_left,
+        top_left + across * columns,
+        top_left + across * columns + down * rows,
+        top_left + down * rows,
+    ]
+    assert suggest_count(picture, np.array(block), 470) == (columns, rows)

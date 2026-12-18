@@ -363,9 +363,10 @@ def test_calibrating_from_a_grid(page, tmp_path):
     for corner in corners.tolist():
         page.mouse.click(*page.locator("#grid-overlay").evaluate(place, corner))
     page.fill("#grid-columns", "4")
+    page.fill("#grid-rows", "3")
     page.fill("#grid-square", "1 in")
     page.click("#grid-submit")
-    expect(page.locator("#grid-message")).to_contain_text("number of squares")
+    expect(page.locator("#grid-message")).to_contain_text("looks like 5 across and 3 down")
 
     page.fill("#grid-columns", "5")
     page.fill("#grid-distance", "300 mm")
@@ -420,6 +421,8 @@ def test_heights_from_two_pictures(page, tmp_path):
     for index, (_, places) in enumerate(pictures.values()):
         for corner in places[:4].tolist():
             click(index, corner)
+    page.fill("#pair-columns", "5")
+    page.fill("#pair-rows", "3")
     page.click("#pair-submit")
     expect(page.locator("#pair-message")).to_contain_text("Grids matched")
 

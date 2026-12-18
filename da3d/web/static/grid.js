@@ -93,7 +93,7 @@ export class GridCalibration {
     $('grid-message').classList.remove('error');
     $('grid-message').textContent = result ? this.#describe(result)
       : left ? `Click the 4 outside corners of a block of squares, in any order. ${left} to go.`
-        : 'Enter how many squares the block has, then press Find grid.';
+        : 'Count the squares inside your 4 clicks, enter them above, then press Find grid. Around a single square is 1 across and 1 down.';
     this.#draw();
   }
 

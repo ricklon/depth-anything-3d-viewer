@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import HTTPConnection
 
-from da3d.web.grid import MAX_SQUARES, GridError, measure_grid
+from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
 from da3d.web.protocol import encode_depth
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -142,6 +142,12 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
                 measure_grid, frame, points, columns, rows, square, focal, distance, exact
             )
         except GridError as error:
+            count = await run_in_threadpool(suggest_count, frame, points, focal)
+            if count and set(count) != {columns, rows}:
+                return {
+                    "error": f"You clicked around a block that looks like {count[0]} across and "
+                    f"{count[1]} down, not {columns} and {rows}. Change the numbers and try again."
+                }
             return {"error": str(error)}
 
     @app.websocket("/ws")

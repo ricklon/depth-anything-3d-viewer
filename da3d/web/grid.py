@@ -267,3 +267,24 @@ def measure_grid(
         "rms": rms,
         **_camera_on_grid(in_order, (columns, rows), value, centre, rotation, translation, square),
     }
+
+
+def suggest_count(image: np.ndarray, corners, focal: float) -> tuple[int, int] | None:
+    """Guess how many squares the clicked block has, for when the given count is wrong."""
+    sides = np.linalg.norm(np.subtract(corners, np.roll(corners, -1, axis=0)), axis=1)
+    # Corners may be clicked in any order, so use the box around them to name the sides.
+    width, height = np.ptp(np.asarray(corners), axis=0)
+    if min(sides.min(), width, height) < MIN_SPACING:
+        return None
+    # A coarser count can also land on real lines, so try the finest first.
+    for shorter in range(12, 0, -1):
+        longer = round(shorter * max(width, height) / min(width, height))
+        count = (longer, shorter) if width >= height else (shorter, longer)
+        if longer > MAX_SQUARES or min(width / count[0], height / count[1]) < 2 * MIN_SPACING:
+            continue
+        try:
+            measure_grid(image, corners, *count, 1.0, focal)
+        except GridError:
+            continue
+        return count
+    return None
