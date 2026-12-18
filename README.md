@@ -82,6 +82,10 @@ cd ..
 **If using uv (recommended):**
 
 ```bash
+# Browser UI: choose a camera, change settings live, view in 3D
+uv sync --extra ui
+uv run da3d ui                  # then open http://localhost:7870
+
 # View yourself in 3D mesh (webcam)
 uv run da3d webcam3d
 
@@ -121,6 +125,7 @@ da3d screen3d-viewer
 
 | Command | Description | Common Options |
 |---------|-------------|----------------|
+| `uv run da3d ui` | Camera selector, live controls and 3D view in your browser ([guide](docs/guides/browser_ui.md)) | `--port 7870` |
 | `uv run da3d webcam3d` | View webcam in interactive 3D mesh | `--camera-id 1` `--display-mode pointcloud` `--metric` |
 | `uv run da3d screen3d-viewer` | View desktop/screen in 3D mesh | `--subsample 4 --max-res 320` (fast mode) |
 | `uv run da3d view3d img.jpg depth.png` | View static depth map in 3D | `--depth-scale 0.8` `--display-mode pointcloud` |
@@ -219,8 +224,8 @@ uv run da3d screen3d-viewer --background 0.2,0.2,0.3
 # Experimental GUI controls (adjust parameters in real-time)
 uv run da3d screen3d-viewer --gui
 
-# Also available with webcam3d
-uv run da3d webcam3d --gui
+# For live webcam controls, use the browser UI
+uv run da3d ui
 ```
 
 > **🧪 Experimental:** The `--gui` flag enables a real-time parameter adjustment window. Tune depth scale, percentile ranges, and other settings on-the-fly without restarting.

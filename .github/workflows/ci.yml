@@ -21,10 +21,13 @@ jobs:
       - name: Fetch pinned Video-Depth-Anything source
         run: uv run --locked --python 3.12 da3d bootstrap --skip-checkpoint --skip-status
       - name: Install test dependencies
-        run: uv sync --locked --python 3.12 --extra dev --extra screen
+        run: uv sync --locked --python 3.12 --extra dev --extra screen --extra ui
       - name: Lint for real errors
         run: uv run --no-sync ruff check --select E9,F63,F7,F82 da3d tests tools
       - run: uv run --no-sync pytest
+      - name: Install test browser
+        run: uv run --no-sync playwright install --with-deps chromium
+      - run: uv run --no-sync pytest -m browser
 
   audit:
     runs-on: ubuntu-latest

@@ -47,6 +47,11 @@ screen = [
 virtual-cam = [
     "pyvirtualcam>=0.10.0",
 ]
+ui = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "websockets>=13",
+]
 demo = [
     "gradio>=4.0.0",
 ]
@@ -57,11 +62,16 @@ da3 = [
 dev = [
     "pytest>=7.0.0",
     "huggingface-hub>=1.0",
+    "httpx>=0.27",
+    "playwright>=1.50",
     "black>=23.0.0",
     "isort>=5.12.0",
     "mypy>=1.0.0",
 ]
 all = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "websockets>=13",
     "mss>=9.0.0",
     "pyvirtualcam>=0.10.0",
     "gradio>=4.0.0",
@@ -85,7 +95,7 @@ where = ["."]
 include = ["da3d*"]
 
 [tool.setuptools.package-data]
-da3d = ["py.typed"]
+da3d = ["py.typed", "web/static/*", "web/static/three/*"]
 
 [tool.black]
 line-length = 100
@@ -103,11 +113,12 @@ disallow_untyped_defs = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not gpu and not hardware and not slow'"
+addopts = "-ra --strict-markers -m 'not gpu and not hardware and not slow and not browser'"
 markers = [
     "gpu: requires a working CUDA GPU",
     "hardware: requires a camera, display, or screen capture session",
     "integration: exercises installed models or multiple application layers",
+    "browser: drives the web UI in Chromium (run `playwright install chromium` first)",
     "slow: takes materially longer than the default unit suite",
     "vision: exercises vision-agent configuration without external calls by default",
 ]

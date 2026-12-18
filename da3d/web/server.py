@@ -1,0 +1,194 @@
+"""Loopback-only web server that turns browser camera frames into depth."""
+
+import asyncio
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlsplit
+
+import cv2
+import numpy as np
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from da3d.web.protocol import encode_depth
+
+STATIC_DIR = Path(__file__).parent / "static"
+MAX_MESSAGE_BYTES = 4 * 1024 * 1024
+MAX_FRAME_SIDE = 1920
+INPUT_SIZES = (280, 392, 518)
+CLOSE_REPLACED = 4001
+CLOSE_FORBIDDEN = 4003
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-cache",
+}
+
+
+class DepthService:
+    """Owns the single loaded model. Calls block, so run them off the event loop."""
+
+    def __init__(self, load_estimator: Callable[[bool], object]) -> None:
+        self._load_estimator = load_estimator
+        self._lock = threading.Lock()
+        self._estimator = None
+        self._metric = None
+
+    def start(self, metric: bool, input_size: int) -> None:
+        """Load the requested model if needed and forget any earlier video."""
+        with self._lock:
+            if self._estimator is None or self._metric != metric:
+                self._estimator = None  # Release GPU memory before loading another model.
+                self._estimator = self._load_estimator(metric)
+                self._metric = metric
+            self._estimator.input_size = input_size
+            self._estimator.reset()
+
+    def infer(self, jpeg: bytes, sequence: int) -> bytes:
+        frame = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            raise ValueError("The frame is not a readable image")
+        if not 16 <= min(frame.shape[:2]) <= max(frame.shape[:2]) <= MAX_FRAME_SIDE:
+            raise ValueError(f"Frame sides must be between 16 and {MAX_FRAME_SIDE} pixels")
+        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        with self._lock:
+            if self._estimator is None:
+                raise ValueError("Send a start message before frames")
+            began = time.perf_counter()
+            prediction = self._estimator.infer_depth(frame)
+            infer_ms = (time.perf_counter() - began) * 1000
+        return encode_depth(prediction, infer_ms, sequence)
+
+
+def _parse_start(text: str) -> tuple[bool, int]:
+    try:
+        message = json.loads(text)
+        metric, input_size = message["metric"], message["inputSize"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError("Malformed start message") from error
+    if message.get("type") != "start" or not isinstance(metric, bool):
+        raise ValueError("Malformed start message")
+    if input_size not in INPUT_SIZES:
+        raise ValueError(f"inputSize must be one of {INPUT_SIZES}")
+    return metric, input_size
+
+
+def _same_origin(websocket: WebSocket) -> bool:
+    """Reject other websites; browsers do not apply same-origin rules to WebSockets."""
+    origin = websocket.headers.get("origin")
+    return origin is None or urlsplit(origin).netloc == websocket.headers.get("host")
+
+
+def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
+    """Build the app. load_estimator(metric) returns a streaming depth estimator."""
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    # Checking Host stops a remote site from reaching us by rebinding its DNS name.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    service = DepthService(load_estimator)
+    active: WebSocket | None = None
+
+    @app.middleware("http")
+    async def add_security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        return response
+
+    @app.get("/api/info")
+    def get_info() -> dict:
+        return info
+
+    @app.websocket("/ws")
+    async def depth_socket(websocket: WebSocket) -> None:
+        nonlocal active
+        await websocket.accept()
+        if not _same_origin(websocket):
+            await websocket.close(CLOSE_FORBIDDEN)
+            return
+
+        # The model keeps a history of one video, so only one page can use it.
+        previous, active = active, websocket
+        if previous is not None:
+            try:
+                await previous.close(CLOSE_REPLACED)
+            except RuntimeError:
+                pass  # It was already closing.
+
+        sequence = 0
+        try:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect" or active is not websocket:
+                    break
+                try:
+                    if message.get("text") is not None:
+                        metric, input_size = _parse_start(message["text"])
+                        await asyncio.to_thread(service.start, metric, input_size)
+                        sequence = 0
+                        await websocket.send_json({"type": "ready"})
+                    else:
+                        result = await asyncio.to_thread(
+                            service.infer, message["bytes"], sequence
+                        )
+                        sequence += 1
+                        if active is websocket:
+                            await websocket.send_bytes(result)
+                except (WebSocketDisconnect, RuntimeError) as error:
+                    if active is not websocket or isinstance(error, WebSocketDisconnect):
+                        break
+                    await websocket.send_json({"type": "error", "message": str(error)})
+                except Exception as error:
+                    await websocket.send_json({"type": "error", "message": str(error)})
+        except (WebSocketDisconnect, RuntimeError):
+            pass  # The page closed while a reply was on its way.
+        finally:
+            if active is websocket:
+                active = None
+
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    return app
+
+
+def run(encoder: str, checkpoints_dir: Path, port: int, device: str) -> None:
+    """Serve the interface on this computer until interrupted."""
+    import uvicorn
+
+    from da3d.estimators.vda_estimator import VDAEstimator
+
+    def checkpoint(metric: bool) -> Path:
+        prefix = "metric_video_depth_anything" if metric else "video_depth_anything"
+        return checkpoints_dir / f"{prefix}_{encoder}.pth"
+
+    def load_estimator(metric: bool) -> VDAEstimator:
+        path = checkpoint(metric)
+        if not path.exists():
+            raise FileNotFoundError(f"Model checkpoint not found: {path}. See MODELS.md.")
+        estimator = VDAEstimator(device=device, streaming=True)
+        estimator.load_model(
+            {"encoder": encoder, "checkpoint_path": str(path), "metric": metric}
+        )
+        return estimator
+
+    info = {
+        "encoder": encoder,
+        "device": device,
+        "relative": checkpoint(False).exists(),
+        "metric": checkpoint(True).exists(),
+    }
+    print(f"\nOpen http://localhost:{port} in your browser. Press Ctrl+C to stop.")
+    print("Only this computer can reach it.\n")
+    uvicorn.run(
+        create_app(load_estimator, info),
+        host="127.0.0.1",
+        port=port,
+        ws_max_size=MAX_MESSAGE_BYTES,
+        log_level="warning",
+    )

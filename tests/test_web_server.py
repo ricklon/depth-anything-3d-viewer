@@ -1,0 +1,147 @@
+import cv2
+import numpy as np
+import pytest
+
+pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient  # noqa: E402
+from starlette.websockets import WebSocketDisconnect  # noqa: E402
+from web_fakes import INFO, FakeEstimator  # noqa: E402
+
+from da3d.estimators import DepthPrediction, DepthSemantics  # noqa: E402
+from da3d.web.protocol import FLAG_METRIC, HEADER, encode_depth  # noqa: E402
+from da3d.web.server import CLOSE_FORBIDDEN, CLOSE_REPLACED, create_app  # noqa: E402
+
+
+@pytest.fixture
+def loaded():
+    return []
+
+
+@pytest.fixture
+def client(loaded):
+    def load(metric):
+        loaded.append(FakeEstimator(metric))
+        return loaded[-1]
+
+    with TestClient(create_app(load, INFO), base_url="http://localhost") as client:
+        yield client
+
+
+def connect(client, **headers):
+    return client.websocket_connect("ws://localhost/ws", headers=headers)
+
+
+def start(socket, metric=False, input_size=518):
+    socket.send_json({"type": "start", "metric": metric, "inputSize": input_size})
+    return socket.receive_json()
+
+
+def jpeg(width=64, height=48):
+    return cv2.imencode(".jpg", np.full((height, width, 3), 128, np.uint8))[1].tobytes()
+
+
+def decode(message):
+    _, width, height, low, high, _, _, flags, sequence = HEADER.unpack_from(message)
+    raw = np.frombuffer(message, "<u2", offset=HEADER.size).reshape(height, width)
+    values = low + (raw.astype(float) - 1) / 65534 * (high - low)
+    return np.where(raw == 0, np.nan, values), flags, sequence
+
+
+def test_encoded_depth_round_trips_and_marks_invalid_pixels():
+    depth = np.array([[0.5, 2.0], [np.nan, 9.0]], dtype=np.float32)
+    valid = np.array([[True, True], [True, False]])
+    prediction = DepthPrediction(depth, DepthSemantics.METRIC, valid_mask=valid)
+
+    values, flags, sequence = decode(encode_depth(prediction, 12.0, 7))
+
+    np.testing.assert_allclose(values, [[0.5, 2.0], [np.nan, np.nan]], atol=1e-4)
+    assert (flags, sequence) == (FLAG_METRIC, 7)
+
+
+@pytest.mark.parametrize("value", [0.0, 4.0])
+def test_encoding_handles_flat_and_fully_invalid_depth(value):
+    depth = np.full((2, 3), value, dtype=np.float32)
+    prediction = DepthPrediction(depth, DepthSemantics.INVERSE, valid_mask=depth > 0)
+
+    values, _, _ = decode(encode_depth(prediction, 0.0, 0))
+
+    assert np.isnan(values).all() if value == 0 else (values == 4.0).all()
+
+
+def test_page_is_served_with_security_headers(client):
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "default-src 'self'" in response.headers["content-security-policy"]
+    for asset in ("app.js", "three/three.module.js", "three/three.core.js"):
+        assert client.get(f"/{asset}").status_code == 200, asset
+
+
+def test_frames_return_depth_in_order(client, loaded):
+    with connect(client, origin="http://localhost") as socket:
+        assert start(socket, input_size=280) == {"type": "ready"}
+        for expected in range(2):
+            socket.send_bytes(jpeg())
+            values, flags, sequence = decode(socket.receive_bytes())
+            assert values.shape == (48, 64)
+            assert (flags, sequence) == (0, expected)
+    assert loaded[0].input_size == 280
+
+
+def test_restart_clears_history_and_reloads_only_for_another_model(client, loaded):
+    with connect(client) as socket:
+        start(socket)
+        start(socket, input_size=392)
+        assert [(model.metric, model.resets) for model in loaded] == [(False, 2)]
+        start(socket, metric=True)
+        assert [model.metric for model in loaded] == [False, True]
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        ("not json", "Malformed"),
+        ('{"type": "start", "metric": "yes", "inputSize": 518}', "Malformed"),
+        ('{"type": "start", "metric": false, "inputSize": 99999}', "inputSize"),
+        (b"not an image", "not a readable image"),
+        (jpeg(width=2000), "Frame sides"),
+        (jpeg(), "start message"),
+    ],
+)
+def test_bad_messages_are_reported_without_dropping_the_connection(client, message, reason):
+    with connect(client) as socket:
+        (socket.send_bytes if isinstance(message, bytes) else socket.send_text)(message)
+        assert reason in socket.receive_json()["message"]
+        assert start(socket) == {"type": "ready"}
+
+
+def test_missing_model_is_reported(loaded):
+    def load(metric):
+        raise FileNotFoundError("Model checkpoint not found")
+
+    with TestClient(create_app(load, INFO), base_url="http://localhost") as client:
+        with connect(client) as socket:
+            assert start(socket)["message"] == "Model checkpoint not found"
+
+
+def test_other_websites_cannot_use_the_model(client, loaded):
+    with connect(client, origin="https://evil.test") as socket:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+    assert closed.value.code == CLOSE_FORBIDDEN
+    assert loaded == []
+
+
+def test_unknown_host_names_are_rejected(client):
+    assert client.get("/", headers={"host": "evil.test"}).status_code == 400
+
+
+def test_newest_page_takes_over(client):
+    with connect(client) as first:
+        start(first)
+        with connect(client) as second:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                first.receive_json()
+            assert closed.value.code == CLOSE_REPLACED
+            assert start(second) == {"type": "ready"}

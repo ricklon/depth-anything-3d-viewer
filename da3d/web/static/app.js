@@ -1,0 +1,324 @@
+import { drawDepth } from './colormap.js';
+import { decodeDepth } from './protocol.js';
+import { DepthScene } from './scene.js';
+import { FrameSource } from './source.js';
+
+const $ = (id) => document.getElementById(id);
+const CLOSE_REPLACED = 4001;
+const query = new URLSearchParams(location.search);
+
+const source = new FrameSource();
+let scene = null;
+let info = { encoder: 'vits', relative: true, metric: true };
+let run = null; // The current session; null when stopped.
+let file = null;
+let latest = null;
+
+// --- Messages ---------------------------------------------------------------
+
+function showStatus(text = '', isError = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isError);
+}
+
+function explain(error) {
+  const reasons = {
+    NotAllowedError: 'Camera access is blocked. Allow the camera for this page in your browser, then press Start.',
+    NotFoundError: 'That camera is not connected.',
+    OverconstrainedError: 'That camera is not connected. Choose another source.',
+    NotReadableError: 'That camera is in use by another program, or attached to WSL. Close the other program, or run: usbipd detach',
+    AbortError: 'The camera could not start. Unplug it, plug it back in and try again.',
+  };
+  return reasons[error.name] ?? error.message;
+}
+
+// --- Source list ------------------------------------------------------------
+
+async function listSources() {
+  const selected = $('source').value;
+  const devices = navigator.mediaDevices ? await navigator.mediaDevices.enumerateDevices() : [];
+  const cameras = devices.filter((device) => device.kind === 'videoinput');
+  const named = cameras.filter((camera) => camera.label);
+
+  const cameraGroup = document.createElement('optgroup');
+  cameraGroup.label = 'Cameras';
+  if (named.length) {
+    for (const camera of named) cameraGroup.append(new Option(camera.label, `camera:${camera.deviceId}`));
+  } else if (cameras.length) {
+    // Browsers hide camera names until access is allowed.
+    cameraGroup.append(new Option('Camera (press Start to allow access)', 'camera:'));
+  } else {
+    const none = new Option('No camera found', '');
+    none.disabled = true;
+    cameraGroup.append(none);
+  }
+  const testGroup = document.createElement('optgroup');
+  testGroup.label = 'Without a camera';
+  testGroup.append(new Option('Test pattern', 'pattern'));
+  if (file) testGroup.append(new Option(file.name, 'file'));
+  testGroup.append(new Option('Open image or video…', 'browse'));
+  $('source').replaceChildren(cameraGroup, testGroup);
+
+  const values = [...$('source').options].map((option) => option.value);
+  $('source').value = values.includes(selected) && selected ? selected : cameras.length ? values[0] : 'pattern';
+}
+
+async function openSource(onEnded) {
+  const choice = $('source').value;
+  if (choice === 'pattern') return source.openPattern();
+  if (choice === 'file') return source.openFile(file);
+  const track = await source.openCamera(choice.slice('camera:'.length), onEnded);
+  await listSources(); // Names are available now.
+  $('source').value = `camera:${track.getSettings().deviceId}`;
+}
+
+// --- Session ----------------------------------------------------------------
+
+function modelRequest() {
+  return JSON.stringify({
+    type: 'start', metric: $('metric').checked, inputSize: Number($('input-size').value),
+  });
+}
+
+async function start() {
+  stop();
+  const session = { socket: null, times: [], timer: null };
+  run = session;
+  $('start').disabled = true;
+  $('stop').disabled = false;
+  $('empty').hidden = true;
+  try {
+    showStatus('Opening the source…');
+    await openSource(() => { if (run === session) fail('The camera was disconnected.'); });
+    if (run !== session) return source.close();
+    showStatus('Loading the depth model…');
+    connect(session);
+  } catch (error) {
+    if (run === session) fail(explain(error));
+  }
+}
+
+function connect(session) {
+  const socket = new WebSocket(`ws://${location.host}/ws`);
+  socket.binaryType = 'arraybuffer';
+  session.socket = socket;
+  socket.onopen = () => socket.send(modelRequest());
+  socket.onclose = (event) => {
+    if (run !== session) return;
+    fail(event.code === CLOSE_REPLACED
+      ? 'Stopped because the viewer was started in another tab.'
+      : 'Lost the connection. Check that “da3d ui” is still running, then press Start.');
+  };
+  socket.onmessage = (event) => {
+    if (run !== session) return;
+    if (typeof event.data === 'string') {
+      const message = JSON.parse(event.data);
+      if (message.type === 'error') return fail(message.message);
+      session.ready = true;
+      showStatus();
+    } else {
+      try {
+        showFrame(session, decodeDepth(event.data));
+      } catch (error) {
+        return fail(error.message);
+      }
+    }
+    if (session.restart) {
+      // The model was changed while a frame was being processed.
+      session.restart = false;
+      session.ready = false;
+      socket.send(modelRequest());
+    } else {
+      sendFrame(session);
+    }
+  };
+}
+
+/** One frame is in flight at a time, so a slow model drops frames instead of lagging. */
+async function sendFrame(session) {
+  if (run !== session) return;
+  if (!source.draw()) {
+    session.timer = setTimeout(() => sendFrame(session), 4);
+    return;
+  }
+  try {
+    const jpeg = await source.toJpeg();
+    if (run === session) session.socket.send(jpeg);
+  } catch (error) {
+    if (run === session) fail(error.message);
+  }
+}
+
+function showFrame(session, depth) {
+  latest = depth;
+  const preview = $('camera-preview');
+  preview.width = depth.width;
+  preview.height = depth.height;
+  preview.getContext('2d').drawImage(source.canvas, 0, 0);
+  drawDepth($('depth-preview'), depth);
+  if (view() === 'depth') drawDepth($('depth-view'), depth);
+  scene?.update(source.canvas, depth);
+
+  const now = performance.now();
+  session.times.push(now);
+  while (now - session.times[0] > 2000) session.times.shift();
+  const span = now - session.times[0];
+  const fps = span > 0 ? ((session.times.length - 1) * 1000) / span : 0;
+  const range = depth.metric ? ` · ${depth.low.toFixed(1)}–${depth.high.toFixed(1)} m` : '';
+  $('stats').textContent = `${fps.toFixed(0)} fps · model ${depth.inferMs.toFixed(0)} ms · ${depth.width}×${depth.height}${range}`;
+}
+
+function stop() {
+  const session = run;
+  run = null;
+  if (session) {
+    clearTimeout(session.timer);
+    session.socket?.close();
+  }
+  source.close();
+  $('start').disabled = false;
+  $('stop').disabled = true;
+  $('stats').textContent = '';
+  showStatus();
+}
+
+function fail(message) {
+  stop();
+  showStatus(message, true);
+}
+
+function reloadModel() {
+  if (!run) return;
+  if (run.ready) showStatus('Switching model…');
+  run.restart = true;
+}
+
+// --- Settings ---------------------------------------------------------------
+
+const view = () => document.querySelector('input[name=view]:checked').value;
+
+function applySettings() {
+  const metric = $('metric').checked;
+  $('depth-scale-value').textContent = Number($('depth-scale').value).toFixed(2);
+  $('detail-value').textContent = ['', 'finest', 'fine', 'medium', 'coarse'][$('detail').max - $('detail').value + 1];
+  $('focal-value').textContent = `${$('focal').value} px`;
+  $('depth-scale-row').hidden = metric;
+  $('focal-row').hidden = !metric;
+  $('view').hidden = view() === 'depth';
+  $('depth-view').hidden = view() !== 'depth';
+  $('reset-view').hidden = view() === 'depth';
+  if (view() === 'depth' && latest) drawDepth($('depth-view'), latest);
+  scene?.apply({
+    view: view(), detail: subsample(), strength: Number($('depth-scale').value),
+    trim: $('trim').checked, focal: Number($('focal').value),
+  });
+  $('command').textContent = command();
+}
+
+// The slider runs from coarse to fine; --subsample runs the other way.
+const subsample = () => 5 - Number($('detail').value);
+
+function command() {
+  const choice = $('source').value;
+  const words = ['uv run da3d'];
+  const is3d = view() !== 'depth';
+  const fromFile = choice === 'file';
+  const isImage = fromFile && file.type.startsWith('image/');
+  const quoted = fromFile ? `'${file.name.replaceAll("'", "'\\''")}'` : '';
+  if (isImage) words.push('view3d', quoted);
+  else if (fromFile) words.push('video', quoted);
+  else words.push(is3d ? 'webcam3d' : 'webcam', '--camera-id 0');
+  words.push(`--encoder ${info.encoder}`, `--input-size ${$('input-size').value}`);
+  if (isImage || (is3d && !fromFile)) {
+    words.push(`--subsample ${subsample()}`);
+    if (view() === 'pointcloud') words.push('--display-mode pointcloud');
+    if (!$('metric').checked) words.push(`--depth-scale ${$('depth-scale').value}`);
+  }
+  if ($('metric').checked) {
+    words.push('--metric');
+    if (is3d || isImage) words.push(`--focal-length-x ${$('focal').value}`, `--focal-length-y ${$('focal').value}`);
+  }
+  return words.join(' ');
+}
+
+async function snapshot() {
+  const is3d = view() !== 'depth';
+  const canvas = is3d ? $('view') : $('depth-view');
+  if (!latest) return showStatus('Start a source before saving a snapshot.', true);
+  if (is3d) scene.render(); // WebGL clears its image after each display refresh.
+  canvas.toBlob((blob) => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `da3d-${new Date().toISOString().slice(0, 19).replaceAll(':', '')}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+}
+
+// --- Wiring -----------------------------------------------------------------
+
+$('start').onclick = start;
+$('stop').onclick = stop;
+$('reset-view').onclick = () => scene?.resetView();
+$('snapshot').onclick = snapshot;
+$('copy').onclick = async () => {
+  await navigator.clipboard.writeText($('command').textContent);
+  $('copy').textContent = 'Copied';
+  setTimeout(() => { $('copy').textContent = 'Copy'; }, 1500);
+};
+$('controls').addEventListener('submit', (event) => event.preventDefault());
+$('controls').addEventListener('input', applySettings);
+$('metric').addEventListener('change', reloadModel);
+$('input-size').addEventListener('change', reloadModel);
+
+let lastSource = '';
+$('source').addEventListener('change', () => {
+  if ($('source').value === 'browse') {
+    $('source').value = lastSource;
+    $('file').click();
+    return;
+  }
+  lastSource = $('source').value;
+  applySettings();
+  if (run) start(); // Switch straight to the new source.
+});
+$('file').addEventListener('change', async () => {
+  if (!$('file').files.length) return;
+  file = $('file').files[0];
+  $('file').value = '';
+  await listSources();
+  $('source').value = lastSource = 'file';
+  applySettings();
+  start();
+});
+navigator.mediaDevices?.addEventListener('devicechange', listSources);
+
+try {
+  scene = new DepthScene($('view'));
+} catch {
+  showStatus('3D is unavailable because this browser has WebGL turned off. 2D depth still works.', true);
+  document.querySelector('input[value=depth]').checked = true;
+}
+info = await (await fetch('/api/info')).json();
+$('metric').disabled = !info.metric;
+if (!info.metric) $('metric').parentElement.title = 'The metric model is not downloaded. See MODELS.md.';
+if (!info.relative) showStatus('The depth model is not downloaded. Run: uv run da3d bootstrap', true);
+await listSources();
+lastSource = $('source').value;
+applySettings();
+
+// ?source=<part of a camera name, or "pattern">&autostart=1 opens ready to go.
+const wanted = query.get('source')?.toLowerCase();
+if (wanted) {
+  if (wanted !== 'pattern' && ![...$('source').options].some((o) => o.value.startsWith('camera:') && o.value.length > 7)) {
+    try { // Ask for access first so that cameras can be found by name.
+      (await navigator.mediaDevices.getUserMedia({ video: true })).getTracks().forEach((t) => t.stop());
+      await listSources();
+    } catch (error) { showStatus(explain(error), true); }
+  }
+  const match = [...$('source').options].find((o) => o.value === wanted || o.text.toLowerCase().includes(wanted));
+  if (match) { $('source').value = lastSource = match.value; applySettings(); }
+  else showStatus(`No source matches “${wanted}”.`, true);
+  if (match && query.has('autostart')) start();
+}
+document.body.dataset.ready = 'true';

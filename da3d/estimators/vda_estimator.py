@@ -54,6 +54,14 @@ class VDAEstimator(BaseEstimator):
         
         self.model = self.model.to(self.device).eval()
 
+    def reset(self) -> None:
+        """Forget earlier frames so a new video, size or camera can start cleanly."""
+        if self.streaming and self.model is not None:
+            self.model.transform = None
+            self.model.frame_id_list = []
+            self.model.frame_cache_list = []
+            self.model.id = -1
+
     def infer_depth(self, image: np.ndarray) -> DepthPrediction:
         """
         Infer depth using VDA.

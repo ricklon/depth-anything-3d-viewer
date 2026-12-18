@@ -1561,6 +1561,16 @@ def projector_calibrate_command(args):
     app = CalibrationApp(args.config, args.projector)
     app.run()
 
+def ui_command(args):
+    """Serve the local browser interface."""
+    try:
+        from da3d.web.server import run
+    except ImportError as error:
+        sys.exit(f"Error: {error}\nInstall the browser UI with: uv sync --extra ui")
+
+    run(args.encoder, Path(args.checkpoints_dir), args.port, get_device())
+
+
 def demo_command(args):
     """Launch Gradio web demo."""
     try:
@@ -1719,6 +1729,14 @@ Examples:
     demo_parser.add_argument('--port', type=int, default=7860, help='Server port')
     demo_parser.add_argument('--share', action='store_true', help='Create public share link')
     demo_parser.set_defaults(func=demo_command)
+
+    ui_parser = subparsers.add_parser('ui', help='Live camera controls and 3D view in your browser')
+    ui_parser.add_argument('--port', type=int, default=7870, help='Local port (default: 7870)')
+    ui_parser.add_argument('--encoder', type=str, default='vits', choices=['vits', 'vitb', 'vitl'],
+                          help='Model size (vits recommended for real-time)')
+    ui_parser.add_argument('--checkpoints-dir', type=str, default='./checkpoints',
+                          help='Checkpoints directory')
+    ui_parser.set_defaults(func=ui_command)
 
     # View3D command
     view3d_parser = subparsers.add_parser('view3d', help='View depth map as interactive 3D mesh or point cloud')

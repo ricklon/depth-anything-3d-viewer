@@ -11,7 +11,7 @@ def print_help():
     """Print lightweight help without importing runtime dependencies."""
     print("""Video Depth Anything 3D - CLI
 
-usage: da3d [-h] {bootstrap,status,screen,screen3d,video,webcam,demo,view3d,webcam3d,screen3d-viewer,projector-preview,projector-calibrate} ...
+usage: da3d [-h] {bootstrap,status,screen,screen3d,video,webcam,demo,ui,view3d,webcam3d,screen3d-viewer,projector-preview,projector-calibrate} ...
 
 Setup commands:
   bootstrap           Install local runtime dependencies and checkpoints
@@ -23,6 +23,7 @@ Runtime commands:
   video               Process video file
   webcam              Real-time webcam depth estimation
   demo                Launch Gradio web demo
+  ui                  Live camera controls and 3D view in your browser
   view3d              View depth map as interactive 3D mesh or point cloud
   webcam3d            Real-time 3D mesh/point cloud viewer from webcam
   screen3d-viewer     Real-time 3D mesh/point cloud viewer from screen capture
@@ -32,6 +33,7 @@ Runtime commands:
 Examples:
   da3d bootstrap
   da3d status
+  da3d ui
   da3d webcam3d
   da3d screen3d-viewer
 """)

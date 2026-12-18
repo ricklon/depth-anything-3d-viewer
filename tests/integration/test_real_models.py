@@ -89,6 +89,19 @@ def test_relative_vda_gpu_budget(relative_vda, test_image):
     assert peak_bytes < 7.5 * 1024**3, f"VDA-S used {peak_bytes / 1024**3:.2f} GiB"
 
 
+def test_relative_vda_reset_accepts_a_different_frame_size(relative_vda, test_image):
+    small = cv2.resize(test_image, (320, 240))
+    relative_vda.reset()
+    first = relative_vda.infer_depth(small).depth
+    relative_vda.infer_depth(small)
+
+    relative_vda.reset()
+    assert relative_vda.infer_depth(test_image).depth.shape == test_image.shape[:2]
+
+    relative_vda.reset()
+    np.testing.assert_allclose(relative_vda.infer_depth(small).depth, first, rtol=1e-2, atol=1e-2)
+
+
 def test_metric_vda_real_checkpoint_contract(cuda_device, test_image):
     checkpoint = PROJECT_ROOT / "checkpoints" / "metric_video_depth_anything_vits.pth"
     if not checkpoint.exists():
