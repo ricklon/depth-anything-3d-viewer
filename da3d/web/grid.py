@@ -15,6 +15,7 @@ EXTEND = (0, 1, 2, 4, 6)  # Squares to search beyond the clicked block, a step a
 # A camera looking straight down sees no perspective, so focal length is a guess.
 MIN_TILT_DEGREES = 6.0
 MAX_FOCAL_ERROR = 0.08
+MAX_FOCAL = 2.5  # Times the picture's longer side; more means the count is wrong.
 
 
 class GridError(ValueError):
@@ -93,7 +94,8 @@ def _find_corners(gray, strength, clicked, columns, rows):
         grid, found = grid[inliers], found[inliers]
         if extend == 0:
             in_block = len(grid)
-            if in_block < 0.6 * (columns + 1) * (rows + 1):
+            # Objects on the grid may hide up to half of the block.
+            if in_block < 0.5 * (columns + 1) * (rows + 1):
                 return None
     return grid, found, in_block
 
@@ -190,7 +192,7 @@ def measure_grid(
         with_lens = _fit_camera(grid, found, centre, start, lens=True, fixed=False)[0]
         tilt = np.degrees(np.arccos(min(1, abs(rotation[2, 2]))))
         measured = bool(
-            0.4 * start < value < 5 * start
+            0.4 * start < value < MAX_FOCAL * start
             and error < MAX_FOCAL_ERROR
             and abs(with_lens / value - 1) < MAX_FOCAL_ERROR
             and tilt >= MIN_TILT_DEGREES

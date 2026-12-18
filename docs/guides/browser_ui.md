@@ -87,12 +87,13 @@ where it was made. Do not rely on it where accuracy matters for safety or fit.
    row does the same.
 3. Click or box other things. Each shows X (right), Y (up the picture) and **Height**: `+` is above
    the surface, towards the camera, and `−` is below it.
-4. **Correct the heights once.** The model exaggerates how far objects stand out, often by 2 to 4
-   times, even when distances are right. Press **Calibrate** on an object whose height you know and
-   enter it under **Height above or below the surface**.
+4. To scale heights to match one you know, press **Calibrate** on that object and enter it under
+   **Height above or below the surface**.
 
-Even then, flat areas can read up to about 10 mm high or low at close range, so small heights are
-not reliable. The correction assumes other objects are exaggerated by the same amount.
+**Heights of small objects are not reliable.** The model judges depth from appearance. At about
+300 mm, a thin caliper and a 50 mm block have read nearly the same height, and flat mat has been
+more than 10 mm out, so one correction cannot fix every object. Use heights to compare clearly
+different distances, not to measure parts.
 
 Distance is measured straight out from the camera, not along a slant to the edges of the picture.
 A box's size assumes the object faces the camera, and its distance comes from the middle of the box.

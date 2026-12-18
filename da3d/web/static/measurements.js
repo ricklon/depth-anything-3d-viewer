@@ -134,6 +134,9 @@ export class Measurements {
   chooseSurface(choosing) {
     this.choosingSurface = choosing;
     $('surface-hint').hidden = !choosing;
+    $('surface-hint').textContent = `Click the surface that counts as zero height. Esc cancels.${
+      choosing && !this.getCalibration(this.frame?.source).normal
+        ? ' Tip: use Calibrate from grid first, so that the camera’s tilt is allowed for.' : ''}`;
   }
 
   #dropSurface(source) {

@@ -49,7 +49,19 @@ def test_across_and_down_may_be_swapped():
     assert measure_grid(picture, corners, 3, 5, SQUARE, 470)["focal"] == pytest.approx(450, rel=0.03)
 
 
-@pytest.mark.parametrize("columns, rows", [(4, 3), (6, 3), (5, 2), (5, 4), (9, 7)])
+def test_an_object_may_cover_part_of_the_block():
+    picture, corners = grid_picture()
+    left, top = corners.min(axis=0).astype(int) + [40, -15]
+    picture[top : top + 150, left : left + 75] = 120
+
+    result = measure_grid(picture, corners, 5, 3, SQUARE, 470)
+
+    assert result["focal"] == pytest.approx(450, rel=0.03)
+
+
+@pytest.mark.parametrize(
+    "columns, rows", [(3, 3), (4, 3), (6, 3), (5, 2), (5, 4), (5, 5), (4, 5), (9, 7)]
+)
 def test_wrong_counts_are_refused(columns, rows):
     picture, corners = grid_picture()
     with pytest.raises(GridError):
