@@ -610,6 +610,9 @@ def test_a_known_height_corrects_the_focal_length(page, tmp_path):
     expect(message).to_contain_text("saved for this camera")
     expect(rows.first.locator("td").nth(2)).to_have_text("+30.0 mm")
     expect(page.locator("#pair-under")).to_have_text(re.compile(r"points found|\+30"), timeout=20000)
+    page.set_viewport_size({"width": 1240, "height": 1290})
+    table = page.locator("#pair-results")
+    assert table.evaluate("box => box.scrollWidth <= box.clientWidth")  # No button is cut off.
     saved = page.evaluate("JSON.parse(localStorage.getItem('calibrations')).test")
     assert saved["focal"] == pytest.approx(456.75, rel=0.025)
     assert saved["scale"] == pytest.approx(2 * saved["focal"] / 427.5)
