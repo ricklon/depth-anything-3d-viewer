@@ -140,6 +140,29 @@ length. **Open example** loads it later, with no camera or model running, and wo
 again from the pictures. The file contains your photos, so look at them before sharing it. Reloading
 the page clears pictures you have not saved.
 
+### Recommendations
+
+With one camera that you move by hand:
+
+- Calibrate once from a known height. Do it again only if a known object reads more than 2 mm off.
+- Take two new pictures for every new arrangement, and fit as many objects as you can into each pair.
+- Slide the camera 100 to 150 mm sideways at the same height. Two marks on the desk, or a straight
+  edge to slide along, make this quick to repeat.
+- Keep every object, and the same block of bare grid, in both pictures.
+- Include one object of known height as a check.
+- Put a pen cross on tape on plain surfaces.
+
+For frequent measuring, two fixed cameras about 100 mm apart would avoid moving anything. This works
+now by changing **Source** between pictures, after calibrating both cameras. Not built yet:
+
+- One button that takes both pictures and remembers the grid corners until a camera moves.
+- Correcting the 3D view with measured points, so the model only fills in the shape between them.
+- Measuring the length and width of flat objects from one picture, using the grid.
+
+Do not rely on one picture for the height of small objects. In a test on two desk photos, with the grid
+as zero and a 50 mm part setting the scale, the small models read a 12 mm caliper as anything from 0 to
+79 mm. They judge depth from appearance, which suits rooms better than objects seen from above.
+
 Distance is measured straight out from the camera, not along a slant to the edges of the picture.
 A box's size assumes the object faces the camera, and its distance comes from the middle of the box.
 Without metric depth, readings only compare near and far within one frame.
