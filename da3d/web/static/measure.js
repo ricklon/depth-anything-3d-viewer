@@ -3,6 +3,8 @@
 // Readings keep the model's raw numbers and pixel positions. Distances are worked
 // out when shown, so calibrating a camera also corrects its earlier readings.
 
+import { formatLength } from './units.js';
+
 const POINT_RADIUS = 2; // A 5x5 patch: steadier than a single pixel.
 
 function validValues(depth, left, top, right, bottom) {
@@ -63,17 +65,49 @@ export function calibrate(reading, shape, current, { distance, width }) {
   return { scale, focal };
 }
 
-export function formatLength(metres) {
-  return metres < 1 ? `${(metres * 100).toFixed(metres < 0.1 ? 1 : 0)} cm` : `${metres.toFixed(2)} m`;
+/** The surface direction, pointing away from the camera, from a plane measured by the grid. */
+export function planeNormal([a, b, c], focal, width, height) {
+  const normal = [a * focal, b * focal, c + (a * (width - 1)) / 2 + (b * (height - 1)) / 2];
+  const length = Math.hypot(...normal);
+  return normal.map((value) => value / length);
 }
 
-export const formatDepth = (value, metric) => (metric ? formatLength(value) : `${Math.round(value * 100)}% near`);
+/** Where the middle of a shape is, in metres from the lens: right, down, forward. */
+function position(shape, depth, [width, height], focal) {
+  return [
+    ((shape.x + shape.width / 2 - width / 2) * depth) / focal,
+    ((shape.y + shape.height / 2 - height / 2) * depth) / focal,
+    depth,
+  ];
+}
+
+/**
+ * Where one reading is compared with a surface point: x right, y up the picture, and
+ * height towards the camera. Each place is { shape, depth, frame }, with calibrated depth.
+ * lift corrects heights, which the model exaggerates even where its distances are right.
+ */
+export function fromSurface(place, surface, { focal, normal = [0, 0, 1], lift = 1 }) {
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const from = position(surface.shape, surface.depth, surface.frame, focal);
+  const offset = position(place.shape, place.depth, place.frame, focal).map((value, i) => value - from[i]);
+  // The picture's "right", laid flat on the surface.
+  const flat = [1, 0, 0].map((value, i) => value - normal[0] * normal[i]);
+  const right = flat.map((value) => value / Math.hypot(...flat));
+  const down = [
+    normal[1] * right[2] - normal[2] * right[1],
+    normal[2] * right[0] - normal[0] * right[2],
+    normal[0] * right[1] - normal[1] * right[0],
+  ];
+  return { x: dot(offset, right), y: -dot(offset, down), height: -dot(offset, normal) * lift };
+}
+
+export const formatDepth = (value, metric, unit) => (metric ? formatLength(value, unit) : `${Math.round(value * 100)}% near`);
 
 export function toCsv(rows) {
   const cell = (value) => {
     const text = value === undefined || value === null ? '' : String(value);
     return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
-  const header = ['name', 'type', 'source', 'time', 'unit', 'depth', 'width', 'height', 'near', 'far', 'x_px', 'y_px', 'width_px', 'height_px'];
+  const header = ['name', 'type', 'source', 'time', 'unit', 'depth', 'width', 'height', 'near', 'far', 'surface_x', 'surface_y', 'surface_height', 'x_px', 'y_px', 'width_px', 'height_px'];
   return [header, ...rows].map((row) => row.map(cell).join(',')).join('\r\n');
 }

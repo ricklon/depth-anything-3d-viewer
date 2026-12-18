@@ -23,7 +23,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 #status:empty { display: none; }
 #status.error { color: var(--error); }
 main { flex: 1; min-height: 0; display: flex; }
-aside { width: 280px; flex: none; overflow-y: auto; padding: 12px 14px; border-right: 1px solid var(--line); }
+aside { position: relative; width: 280px; flex: none; overflow-y: auto; padding: 12px 14px; border-right: 1px solid var(--line); }
 figure { margin: 0 0 12px; }
 figure canvas { display: block; width: 100%; background: #0c0d0f; border-radius: 6px; }
 figcaption { margin-top: 4px; color: var(--muted); }
@@ -36,7 +36,7 @@ figcaption span { float: right; }
 .check input { accent-color: var(--accent); }
 .segmented { border: 0; padding: 0; margin: 0; display: flex; }
 .segmented legend { padding: 0; margin-bottom: 4px; }
-.segmented label { flex: 1; }
+.segmented label { flex: 1; position: relative; }
 .segmented input { position: absolute; opacity: 0; }
 .segmented span { display: block; text-align: center; padding: 6px 2px; border: 1px solid var(--line); background: #2b3036; }
 .segmented label:nth-of-type(1) span { border-radius: 6px 0 0 6px; }
@@ -46,14 +46,14 @@ figcaption span { float: right; }
 #stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #0c0d0f; }
 #stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* Flat pictures stop above the buttons so that every part can be clicked. */
-#stage > #camera-view, #stage > #depth-view, #overlay { height: calc(100% - 56px); }
+#stage > #camera-view, #stage > #depth-view, .overlay { height: calc(100% - 56px); }
 #camera-view, #depth-view { object-fit: contain; }
 #workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#overlay { position: absolute; inset: 0; width: 100%; cursor: crosshair; touch-action: none; user-select: none; }
-#overlay rect, #overlay circle { fill: rgb(255 180 84 / .12); stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
-#overlay .draft { stroke-dasharray: 5 4; }
-#overlay text { fill: #fff; font-size: 9px; font-weight: 600; paint-order: stroke; stroke: #000; stroke-width: 2px; pointer-events: none; }
-#measure-hint { position: absolute; left: 12px; top: 12px; margin: 0; padding: 6px 10px; border-radius: 6px; background: rgb(22 24 27 / .85); pointer-events: none; }
+.overlay { position: absolute; inset: 0; width: 100%; cursor: crosshair; touch-action: none; user-select: none; }
+.overlay rect, .overlay circle { fill: rgb(255 180 84 / .12); stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.overlay .draft { stroke-dasharray: 5 4; }
+.overlay text { fill: #fff; font-size: 9px; font-weight: 600; paint-order: stroke; stroke: #000; stroke-width: 2px; pointer-events: none; }
+#measure-hint, #surface-hint { position: absolute; left: 12px; top: 12px; margin: 0; padding: 6px 10px; border-radius: 6px; background: rgb(22 24 27 / .85); pointer-events: none; }
 #measurements { flex: none; max-height: 38%; overflow: auto; padding: 8px 14px; background: var(--panel); border-top: 1px solid var(--line); }
 .measurements-head { display: flex; gap: 8px; align-items: center; }
 h2 { font-size: 14px; margin: 0; }
@@ -63,7 +63,7 @@ th { text-align: left; font-weight: 500; color: var(--muted); }
 th, td { padding: 4px 10px 4px 0; white-space: nowrap; }
 td button { padding: 3px 8px; }
 td:last-child { text-align: right; }
-input:not([type]), input[type=number] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+input:not([type]), input[type=number], input[type=text] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 td input { width: 130px; }
 dialog { width: min(420px, 92vw); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
@@ -84,3 +84,13 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
   #workspace { flex: none; }
   #stage { flex: none; height: 60vh; }
 }
+#grid-overlay .found { fill: #3ddc84; stroke: none; }
+#grid-overlay .clicked { fill: none; }
+#grid-panel { flex: none; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--line); }
+#grid-form { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+#grid-form h2, #grid-form p { flex-basis: 100%; margin: 0; }
+#grid-form input[type=number] { width: 60px; }
+#grid-message { min-height: 3em; color: var(--text); }
+#grid-message.error { color: var(--error); }
+#surface-hint { background: var(--accent); color: #1b1206; }
+.overlay .surface { stroke: #3ddc84; }

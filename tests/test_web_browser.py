@@ -5,13 +5,14 @@ import threading
 import time
 from pathlib import Path
 
+import cv2
 import pytest
 
 pytest.importorskip("fastapi")
 playwright_api = pytest.importorskip("playwright.sync_api")
 
 import uvicorn  # noqa: E402
-from web_fakes import INFO, FakeEstimator  # noqa: E402
+from web_fakes import INFO, FakeEstimator, grid_picture  # noqa: E402
 
 from da3d.web.server import create_app  # noqa: E402
 
@@ -99,7 +100,7 @@ def test_switching_to_metric_while_running(page):
     begin(page, "pattern")
     page.check("#metric")
 
-    expect(page.locator("#stats")).to_contain_text("1.0–3.0 m")
+    expect(page.locator("#stats")).to_contain_text("1.00 m – 3.00 m")
     expect(page.locator("#focal-row")).to_be_visible()
     expect(page.locator("#command")).to_contain_text("--metric --focal-length-x 470")
 
@@ -162,7 +163,7 @@ def test_camera_errors_explain_what_to_do(page, error, advice):
 def begin_measuring(page):
     begin(page, "pattern")
     page.click("#measure")
-    expect(page.locator("#stats")).to_contain_text("1.0–3.0 m")
+    expect(page.locator("#stats")).to_contain_text("1.00 m – 3.00 m")
 
 
 def drag(page, start, end=None):
@@ -201,7 +202,7 @@ def test_dragging_a_box_records_size(page):
 
     # 240 x 180 pixels at 2 m with a 470 pixel focal length.
     expect(cells(page).nth(2)).to_have_text("2.00 m")
-    expect(cells(page).nth(4)).to_have_text("1.02 m × 77 cm")
+    expect(cells(page).nth(4)).to_have_text("1.02 m × 767 mm")
     expect(cells(page).nth(5)).to_have_text("1.55 m – 2.45 m")
 
 
@@ -209,19 +210,19 @@ def test_calibration_corrects_every_reading_and_is_remembered(page):
     begin_measuring(page)
     drag(page, [0.5, 0.5])
     drag(page, [0.25, 0.25], [0.75, 0.75])
-    page.get_by_role("button", name="Calibrate").nth(1).click()
-    page.fill("#calibrate-distance", "50")
-    page.fill("#calibrate-width", "32")
+    page.get_by_role("button", name="Calibrate", exact=True).nth(1).click()
+    page.fill("#calibrate-distance", "50 cm")
+    page.fill("#calibrate-width", "320")
     page.get_by_role("button", name="Apply").click()
 
-    expect(cells(page).nth(2)).to_have_text("50 cm")
-    expect(cells(page, 1).nth(4)).to_have_text("32 cm × 24 cm")
+    expect(cells(page).nth(2)).to_have_text("500 mm")
+    expect(cells(page, 1).nth(4)).to_have_text("320 mm × 240 mm")
     choose_view(page, "mesh")
     expect(page.locator("#command")).to_contain_text("--metric-depth-scale 0.25")
 
     page.reload()
-    expect(cells(page).nth(2)).to_have_text("50 cm")
-    page.get_by_role("button", name="Calibrate").first.click()
+    expect(cells(page).nth(2)).to_have_text("500 mm")
+    page.get_by_role("button", name="Calibrate", exact=True).first.click()
     page.get_by_role("button", name="Remove calibration").click()
     expect(cells(page).nth(2)).to_have_text("2.00 m")
 
@@ -229,13 +230,13 @@ def test_calibration_corrects_every_reading_and_is_remembered(page):
 def test_calibration_rejects_impossible_numbers(page):
     begin_measuring(page)
     drag(page, [0.25, 0.25], [0.75, 0.75])
-    page.get_by_role("button", name="Calibrate").click()
+    page.get_by_role("button", name="Calibrate", exact=True).click()
     page.fill("#calibrate-width", "90000")
     page.get_by_role("button", name="Apply").click()
 
     expect(page.locator("#calibrate-error")).to_contain_text("does not fit")
     page.keyboard.press("Escape")
-    expect(cells(page).nth(4)).to_have_text("1.02 m × 77 cm")
+    expect(cells(page).nth(4)).to_have_text("1.02 m × 767 mm")
 
 
 def test_measurements_can_be_renamed_exported_and_deleted(page):
@@ -247,9 +248,9 @@ def test_measurements_can_be_renamed_exported_and_deleted(page):
     lines = Path(download.value.path()).read_text().splitlines()
     assert lines[0].startswith("name,type,source,time,unit,depth")
     assert lines[1].startswith('"Desk, ""front""",point,Test pattern,')
-    unit, depth = lines[1].split(",")[-10:-8]
-    assert unit == "m"
-    assert float(depth) == pytest.approx(2.0, abs=0.01)
+    unit, depth = lines[1].split(",")[-13:-11]
+    assert unit == "mm"
+    assert float(depth) == pytest.approx(2000, abs=10)
 
     page.get_by_role("button", name="Delete").click()
     expect(page.locator("#measurements")).to_be_hidden()
@@ -270,4 +271,111 @@ def test_relative_depth_is_not_shown_as_distance(page):
     drag(page, [0.5, 0.5])
 
     expect(cells(page).nth(2)).to_have_text("50% near")
-    expect(page.get_by_role("button", name="Calibrate")).to_be_hidden()
+    expect(page.get_by_role("button", name="Calibrate", exact=True)).to_be_hidden()
+
+
+def test_lengths_can_be_typed_in_any_unit(page):
+    parsed = page.evaluate(
+        """async () => {
+            const { parseLength } = await import('/units.js');
+            return ['1in', '1 1/2"', '25.4 mm', '2.54cm', "1' 2 in", '11.5', '1 2 in', '-3', '5 kg', '1/0 in']
+                .map((text) => parseLength(text, 'in'));
+        }"""
+    )
+    expected = [0.0254, 0.0381, 0.0254, 0.0254, 0.3556, 0.2921]
+    assert parsed[:6] == pytest.approx(expected)
+    assert parsed[6:] == [None] * 4
+
+
+def test_units_switch_converts_readings_and_is_remembered(page):
+    begin_measuring(page)
+    drag(page, [0.5, 0.5])
+    page.locator("label:has(> input[value=in])").click()
+    expect(cells(page).nth(2)).to_have_text(re.compile(r"^78\.[5-9] in$"))
+
+    page.get_by_role("button", name="Calibrate", exact=True).click()
+    page.fill("#calibrate-distance", "254mm")  # A typed unit wins over the switch.
+    page.get_by_role("button", name="Apply").click()
+    expect(cells(page).nth(2)).to_have_text("10.0 in")
+
+    page.reload()
+    expect(cells(page).nth(2)).to_have_text("10.0 in")
+
+
+def test_heights_are_measured_from_the_surface(page):
+    begin_measuring(page)
+    page.click("#surface-open")
+    drag(page, [0.5, 0.5])
+    expect(page.locator("#surface-hint")).to_be_hidden()
+    drag(page, [0.25, 0.5])  # 1.5 m away: nearer the camera, so above the surface.
+    drag(page, [0.75, 0.25])  # 2.5 m away: below it.
+
+    expect(cells(page).nth(7)).to_have_text("surface")
+    expect(cells(page, 1).nth(7)).to_have_text(re.compile(r"^\+(49\d|50\d) mm$"))
+    expect(cells(page, 2).nth(7)).to_have_text(re.compile(r"^−(49\d|50\d) mm$"))
+    expect(cells(page, 1).nth(6)).to_have_text(re.compile(r"^−38\d mm"))
+    expect(cells(page, 2).nth(6)).to_have_text(re.compile(r"^\+6\d\d mm, \+4\d\d mm$"))
+
+    # One known height corrects the others, and leaves distances alone.
+    cells(page, 1).get_by_role("button", name="Calibrate").click()
+    page.fill("#calibrate-height", "10in")
+    page.get_by_role("button", name="Apply").click()
+    expect(cells(page, 1).nth(7)).to_have_text("+254 mm")
+    expect(cells(page, 2).nth(7)).to_have_text(re.compile(r"^−2[56]\d mm$"))
+    expect(cells(page, 1).nth(2)).to_have_text("1.50 m")
+
+    cells(page, 1).get_by_role("button", name="Set as surface").click()
+    expect(cells(page).nth(7)).to_have_text(re.compile("^−"))
+
+
+def test_tilted_surface_has_no_false_height(page):
+    """Points on one tilted plane must all be at zero height."""
+    heights = page.evaluate(
+        """async () => {
+            const { fromSurface, planeNormal } = await import('/measure.js');
+            const [a, b, c] = [0.001, -0.003, 3.5];
+            const place = (x, y, lift = 0) => ({
+                shape: { x, y, width: 0, height: 0 }, frame: [481, 361],
+                depth: 1 / (a * x + b * y + c) - lift,
+            });
+            const camera = { focal: 450, normal: planeNormal([a, b, c], 450, 481, 361) };
+            const zero = place(240, 180);
+            return [place(20, 20), place(460, 340), place(240, 180, 0.01)]
+                .map((point) => fromSurface(point, zero, camera).height);
+        }"""
+    )
+    assert heights[:2] == pytest.approx([0, 0], abs=5e-5)
+    assert 0.008 < heights[2] < 0.01
+
+
+def test_calibrating_from_a_grid(page, tmp_path):
+    picture, corners = grid_picture(focal=450, tilt=15, distance=0.3)
+    cv2.imwrite(str(tmp_path / "mat.png"), picture)
+    page.set_input_files("#file", tmp_path / "mat.png")
+    expect(page.locator("#stats")).to_contain_text("fps")
+    page.click("#measure")
+    expect(page.locator("#stats")).to_contain_text("3.00 m")
+    page.click("#grid-open")
+    place = """(svg, [x, y]) => {
+        const p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+    }"""
+    for corner in corners.tolist():
+        page.mouse.click(*page.locator("#grid-overlay").evaluate(place, corner))
+    page.fill("#grid-columns", "4")
+    page.fill("#grid-square", "1 in")
+    page.click("#grid-submit")
+    expect(page.locator("#grid-message")).to_contain_text("number of squares")
+
+    page.fill("#grid-columns", "5")
+    page.fill("#grid-distance", "300 mm")
+    page.click("#grid-submit")
+    expect(page.locator("#grid-message")).to_contain_text("300 mm from the lens")
+    assert page.locator("#grid-overlay .found").count() > 30
+    page.get_by_role("button", name="Apply").click()
+
+    expect(page.locator("#grid-panel")).to_be_hidden()
+    expect(page.locator("#status")).to_contain_text("Calibrated mat.png")
+    expect(page.locator("#focal-value")).to_have_text(re.compile(r"^4[45]\d px$"))
+    drag(page, [0.5, 0.5])
+    expect(cells(page).nth(2)).to_have_text(re.compile(r"^(29|30)\d mm$"))

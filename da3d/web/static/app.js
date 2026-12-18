@@ -1,8 +1,10 @@
 import { drawDepth } from './colormap.js';
+import { GridCalibration } from './grid.js';
 import { Measurements } from './measurements.js';
 import { decodeDepth } from './protocol.js';
 import { DepthScene } from './scene.js';
 import { FrameSource } from './source.js';
+import { formatLength } from './units.js';
 
 const $ = (id) => document.getElementById(id);
 const CLOSE_REPLACED = 4001;
@@ -13,6 +15,7 @@ let scene = null;
 let info = { encoder: 'vits', relative: true, metric: true };
 let run = null; // The current session; null when stopped.
 let file = null;
+let latestSource = '';
 let latest = null; // The newest depth, kept after stopping so it can still be measured.
 
 // --- Calibration ------------------------------------------------------------
@@ -40,7 +43,11 @@ function loadCalibration() {
   applySettings();
 }
 
-const measurements = new Measurements({ getCalibration, setCalibration, showStatus });
+const getUnit = () => document.querySelector('input[name=unit]:checked').value;
+const savedUnit = localStorage.getItem('unit');
+if (savedUnit === 'in' || savedUnit === 'mm') document.querySelector(`input[name=unit][value=${savedUnit}]`).checked = true;
+const measurements = new Measurements({ getCalibration, setCalibration, getUnit, showStatus });
+const grid = new GridCalibration({ getCalibration, setCalibration, getUnit, showStatus, onClose: applySettings });
 
 // --- Messages ---------------------------------------------------------------
 
@@ -111,6 +118,7 @@ function modelRequest() {
 
 async function start() {
   stop();
+  grid.close();
   const session = { socket: null, times: [], timer: null };
   run = session;
   $('start').disabled = true;
@@ -181,6 +189,7 @@ async function sendFrame(session) {
 
 function showFrame(session, depth) {
   latest = depth;
+  latestSource = session.source;
   const preview = $('camera-preview');
   preview.width = depth.width;
   preview.height = depth.height;
@@ -197,7 +206,7 @@ function showFrame(session, depth) {
   while (now - session.times[0] > 2000) session.times.shift();
   const span = now - session.times[0];
   const fps = span > 0 ? ((session.times.length - 1) * 1000) / span : 0;
-  const range = depth.metric ? ` · ${(depth.low * scale).toFixed(1)}–${(depth.high * scale).toFixed(1)} m` : '';
+  const range = depth.metric ? ` · ${formatLength(depth.low * scale, getUnit())} – ${formatLength(depth.high * scale, getUnit())}` : '';
   $('stats').textContent = `${fps.toFixed(0)} fps · model ${depth.inferMs.toFixed(0)} ms · ${depth.width}×${depth.height}${range}`;
 }
 
@@ -233,7 +242,7 @@ const isFlat = () => view() === 'camera' || view() === 'depth';
 
 /** The large picture behind the measurement overlay. */
 function drawFlatView() {
-  if (!latest) return;
+  if (!latest || grid.active) return; // The picture is frozen while calibrating.
   if (view() === 'depth') drawDepth($('depth-view'), latest);
   if (view() === 'camera') {
     const canvas = $('camera-view');
@@ -253,10 +262,12 @@ function applySettings() {
   $('view').hidden = isFlat();
   $('camera-view').hidden = view() !== 'camera';
   $('depth-view').hidden = view() !== 'depth';
-  $('overlay').toggleAttribute('hidden', !isFlat());
+  $('overlay').toggleAttribute('hidden', !isFlat() || grid.active);
+  $('grid-open').hidden = $('surface-open').hidden = !isFlat() || !metric || grid.active;
+  if (!isFlat() || !metric) measurements.chooseSurface(false);
   $('reset-view').hidden = isFlat();
   $('measure').hidden = isFlat();
-  $('measure-hint').hidden = !isFlat();
+  $('measure-hint').hidden = !isFlat() || grid.active;
   $('measure-hint').textContent = metric
     ? 'Click for distance. Drag a box for size.'
     : 'Click or drag to compare depth. Turn on Metric depth for real distances.';
@@ -324,6 +335,24 @@ $('measure').onclick = () => {
   }
   applySettings();
 };
+$('surface-open').onclick = () => {
+  if (!latest?.metric) return showStatus('Press Start with metric depth on, then set the surface.', true);
+  measurements.chooseSurface(true);
+};
+$('grid-open').onclick = () => {
+  if (!latest?.metric) return showStatus('Press Start with metric depth on, then calibrate.', true);
+  document.querySelector('input[value=camera]').checked = true;
+  applySettings();
+  measurements.chooseSurface(false);
+  grid.open({ depth: latest, source: latestSource, canvas: $('camera-view') });
+  applySettings();
+};
+for (const input of document.querySelectorAll('input[name=view]')) input.addEventListener('change', () => grid.close());
+$('units').addEventListener('change', () => {
+  localStorage.setItem('unit', getUnit());
+  measurements.refresh();
+  grid.refresh();
+});
 $('focal').addEventListener('input', () => {
   const name = sourceName();
   calibrations[name] = { ...getCalibration(name), focal: Number($('focal').value) };

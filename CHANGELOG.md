@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `da3d ui`: browser interface with a camera selector, live controls and 3D view
 - Browser UI: click for depth, drag a box for size, with calibration, a list and CSV export
+- Browser UI: calibrate from a grid such as a cutting mat, measure height above a surface, and use inches or mm
 - Point cloud visualization mode alongside mesh mode
 - `--display-mode` CLI argument to choose between 'mesh' and 'pointcloud'
 - Point cloud support in all 3D viewer commands (view3d, webcam3d, screen3d-viewer)

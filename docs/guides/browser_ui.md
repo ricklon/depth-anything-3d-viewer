@@ -34,7 +34,7 @@ On WSL, open the page in your normal **Windows** browser. It uses Windows camera
 | Depth strength | How far near objects stand out (relative depth only) |
 | 3D detail | Density of the 3D surface |
 | Trim stretched edges | Hides the surface stretched between near and far objects. Browser only |
-| Metric depth | Estimated distance in metres; needs the metric model (see `MODELS.md`) |
+| Metric depth | Estimated real distance; needs the metric model (see `MODELS.md`) |
 | Focal length | Your camera's focal length in pixels at the shown frame size |
 
 Drag to rotate, scroll to zoom, right-drag to pan. The bar at the bottom shows the closest
@@ -51,17 +51,48 @@ Each reading joins the list with its **Recorded** value and the value there **No
 delete it, or download the list as CSV. A reading marks a fixed place in the picture; it does not
 follow an object that moves. To measure a still picture, press **Stop** first.
 
+### Units
+
+Choose **Inches** or **mm** for everything shown and for the CSV. Length boxes also accept a typed
+unit, which wins over that choice: `1in`, `11 1/2"`, `25.4 mm`, `2.54 cm`, `1' 2"`. A bare number
+uses the chosen unit.
+
 ### Calibrate first
 
-Uncalibrated metric depth is an estimate and can be wrong by several times. For each camera:
+Uncalibrated metric depth is an estimate and can be wrong by several times. Calibration corrects
+every reading from that camera, including earlier ones, and is remembered in this browser.
 
-1. Put a flat object of known width near the middle of the picture, facing the camera.
-2. Drag a box tightly around it and press **Calibrate** on that row.
-3. Enter its real distance and width in centimetres, then press **Apply**.
+**From a grid** (best): use a cutting mat or any flat grid of squares.
 
-This corrects every reading from that camera and is remembered in this browser. One calibration
-works best near the distance where it was made, and error can change as the scene changes. Do not
-rely on it where accuracy matters for safety or fit.
+1. With the mat in view, press **Calibrate from grid**. The picture freezes.
+2. Click the four outside corners of a block of squares, in any order. Near enough is fine.
+3. Enter how many squares the block has each way and the size of one square.
+4. If you can, measure from the lens to the mat at the middle of the picture and enter that too.
+5. Press **Find grid**. Green dots should sit on the grid's corners. Then press **Apply**.
+
+Without a tape measure the camera must look at the mat at an angle (about 10° or more). Expect
+distance within roughly 10%, because lens distortion also looks like perspective.
+
+**From one object:** drag a box around something flat that faces the camera, press **Calibrate** on
+its row, and enter its real distance and width.
+
+Calibrate again if the camera or the surface moves. One calibration works best near the distance
+where it was made. Do not rely on it where accuracy matters for safety or fit.
+
+### Heights above a surface
+
+1. Calibrate from a grid lying on the surface, so that the camera's tilt is allowed for. Without it,
+   the surface is assumed to face the camera squarely.
+2. Press **Set surface** and click the surface. That spot becomes zero. **Set as surface** on any
+   row does the same.
+3. Click or box other things. Each shows X (right), Y (up the picture) and **Height**: `+` is above
+   the surface, towards the camera, and `−` is below it.
+4. **Correct the heights once.** The model exaggerates how far objects stand out, often by 2 to 4
+   times, even when distances are right. Press **Calibrate** on an object whose height you know and
+   enter it under **Height above or below the surface**.
+
+Even then, flat areas can read up to about 10 mm high or low at close range, so small heights are
+not reliable. The correction assumes other objects are exaggerated by the same amount.
 
 Distance is measured straight out from the camera, not along a slant to the edges of the picture.
 A box's size assumes the object faces the camera, and its distance comes from the middle of the box.

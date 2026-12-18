@@ -10,10 +10,13 @@ from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import HTTPConnection
 
+from da3d.web.grid import MAX_SQUARES, GridError, measure_grid
 from da3d.web.protocol import encode_depth
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -54,12 +57,7 @@ class DepthService:
             self._estimator.reset()
 
     def infer(self, jpeg: bytes, sequence: int) -> bytes:
-        frame = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if frame is None:
-            raise ValueError("The frame is not a readable image")
-        if not 16 <= min(frame.shape[:2]) <= max(frame.shape[:2]) <= MAX_FRAME_SIDE:
-            raise ValueError(f"Frame sides must be between 16 and {MAX_FRAME_SIDE} pixels")
-        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        frame = cv2.cvtColor(_decode_frame(jpeg), cv2.COLOR_BGR2RGB)
         with self._lock:
             if self._estimator is None:
                 raise ValueError("Send a start message before frames")
@@ -82,10 +80,19 @@ def _parse_start(text: str) -> tuple[bool, int]:
     return metric, input_size
 
 
-def _same_origin(websocket: WebSocket) -> bool:
-    """Reject other websites; browsers do not apply same-origin rules to WebSockets."""
-    origin = websocket.headers.get("origin")
-    return origin is None or urlsplit(origin).netloc == websocket.headers.get("host")
+def _same_origin(connection: HTTPConnection) -> bool:
+    """Reject other websites; browsers let them open WebSockets and send simple POSTs."""
+    origin = connection.headers.get("origin")
+    return origin is None or urlsplit(origin).netloc == connection.headers.get("host")
+
+
+def _decode_frame(data: bytes) -> np.ndarray:
+    frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR) if data else None
+    if frame is None:
+        raise ValueError("The frame is not a readable image")
+    if not 16 <= min(frame.shape[:2]) <= max(frame.shape[:2]) <= MAX_FRAME_SIDE:
+        raise ValueError(f"Frame sides must be between 16 and {MAX_FRAME_SIDE} pixels")
+    return frame
 
 
 def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
@@ -105,6 +112,36 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
     @app.get("/api/info")
     def get_info() -> dict:
         return info
+
+    @app.post("/api/grid")
+    async def post_grid(
+        request: Request,
+        corners: str,
+        columns: int = Query(ge=1, le=MAX_SQUARES),
+        rows: int = Query(ge=1, le=MAX_SQUARES),
+        square: float = Query(gt=0, le=10, allow_inf_nan=False),
+        focal: float = Query(ge=50, le=10000, allow_inf_nan=False),
+        distance: float | None = Query(None, gt=0, le=100, allow_inf_nan=False),
+    ) -> dict:
+        """Measure a square grid in the posted picture. Expected failures return an error."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_MESSAGE_BYTES:
+                raise HTTPException(413)
+        try:
+            points = np.array([float(value) for value in corners.split(",")]).reshape(4, 2)
+            frame = _decode_frame(bytes(body))
+        except ValueError as error:
+            raise HTTPException(400, "Malformed grid request") from error
+        try:
+            return await run_in_threadpool(
+                measure_grid, frame, points, columns, rows, square, focal, distance
+            )
+        except GridError as error:
+            return {"error": str(error)}
 
     @app.websocket("/ws")
     async def depth_socket(websocket: WebSocket) -> None:

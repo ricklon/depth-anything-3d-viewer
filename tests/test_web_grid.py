@@ -1,0 +1,69 @@
+"""Grid calibration against pictures from a known camera."""
+
+import numpy as np
+import pytest
+from web_fakes import grid_picture
+
+from da3d.web.grid import GridError, measure_grid
+
+SQUARE = 0.0254
+
+
+@pytest.mark.parametrize("focal", [420, 700])
+@pytest.mark.parametrize("tilt", [12, 30])
+def test_rough_clicks_recover_the_camera(focal, tilt):
+    picture, corners = grid_picture(focal, tilt)
+    rough = corners[[2, 0, 3, 1]] + [[4, -3], [-4, 2], [3, 4], [-2, -4]]
+
+    result = measure_grid(picture, rough, 5, 3, SQUARE, focal=470)
+
+    assert result["focalMeasured"]
+    assert result["focal"] == pytest.approx(focal, rel=0.03)
+    assert result["distance"] == pytest.approx(0.3, rel=0.03)
+    assert result["tilt"] == pytest.approx(tilt, abs=1.5)
+    a, b, c = result["plane"]
+    assert 1 / (a * 239.5 + b * 179.5 + c) == pytest.approx(result["distance"])
+
+
+def test_straight_on_view_keeps_sizes_right_but_not_distance():
+    picture, corners = grid_picture(focal=420, tilt=1)
+
+    result = measure_grid(picture, corners, 5, 3, SQUARE, focal=470)
+
+    assert not result["focalMeasured"]
+    assert result["focal"] == 470
+    assert result["distance"] / result["focal"] == pytest.approx(0.3 / 420, rel=0.02)
+
+
+def test_tape_distance_fixes_a_straight_on_view():
+    picture, corners = grid_picture(focal=420, tilt=1)
+
+    result = measure_grid(picture, corners, 5, 3, SQUARE, focal=470, distance=0.3)
+
+    assert result["focal"] == pytest.approx(420, rel=0.02)
+    assert result["distance"] == pytest.approx(0.3, rel=0.005)
+
+
+def test_across_and_down_may_be_swapped():
+    picture, corners = grid_picture()
+    assert measure_grid(picture, corners, 3, 5, SQUARE, 470)["focal"] == pytest.approx(450, rel=0.03)
+
+
+@pytest.mark.parametrize("columns, rows", [(4, 3), (6, 3), (5, 2), (5, 4), (9, 7)])
+def test_wrong_counts_are_refused(columns, rows):
+    picture, corners = grid_picture()
+    with pytest.raises(GridError):
+        measure_grid(picture, corners, columns, rows, SQUARE, 470)
+
+
+def test_pictures_without_a_grid_and_bad_input_are_refused():
+    _, corners = grid_picture()
+    picture = np.random.default_rng(0).integers(0, 255, (360, 480), np.uint8)
+    with pytest.raises(GridError):
+        measure_grid(np.full_like(picture, 128), corners, 5, 3, SQUARE, 470)
+    with pytest.raises(GridError):
+        measure_grid(picture, corners, 5, 3, SQUARE, 470)
+    with pytest.raises(GridError, match="block"):
+        measure_grid(picture, [[10, 10], [50, 50], [90, 90], [130, 130]], 5, 3, SQUARE, 470)
+    with pytest.raises(GridError, match="inside"):
+        measure_grid(picture, [[-5, 10], [50, 10], [50, 50], [10, 50]], 5, 3, SQUARE, 470)

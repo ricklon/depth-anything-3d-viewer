@@ -54,7 +54,12 @@
           <input id="detail" type="range" min="1" max="4" step="1" value="2">
         </label>
         <label class="check"><input id="trim" type="checkbox" checked> Trim stretched edges</label>
-        <label class="check"><input id="metric" type="checkbox"> Metric depth (metres)</label>
+        <label class="check"><input id="metric" type="checkbox"> Metric depth (real distances)</label>
+        <fieldset class="segmented" id="units">
+          <legend>Units</legend>
+          <label><input type="radio" name="unit" value="in"><span>Inches</span></label>
+          <label><input type="radio" name="unit" value="mm" checked><span>mm</span></label>
+        </fieldset>
         <label id="focal-row" hidden>Focal length <output id="focal-value"></output>
           <input id="focal" type="range" min="100" max="3000" step="1" value="470">
         </label>
@@ -66,14 +71,33 @@
       <canvas id="view" aria-label="3D view. Drag to rotate, scroll to zoom."></canvas>
       <canvas id="camera-view" hidden></canvas>
       <canvas id="depth-view" hidden></canvas>
-      <svg id="overlay" hidden aria-label="Click to read depth. Drag to measure a box."></svg>
+      <svg id="overlay" class="overlay" hidden aria-label="Click to read depth. Drag to measure a box."></svg>
+      <svg id="grid-overlay" class="overlay" hidden aria-label="Click the four corners of a block of squares."></svg>
       <p id="measure-hint" hidden></p>
+      <p id="surface-hint" hidden>Click the surface that counts as zero height. Esc cancels.</p>
       <p id="empty">Choose a source and press Start.</p>
       <div class="stage-actions">
+        <button id="grid-open" type="button">Calibrate from grid</button>
+        <button id="surface-open" type="button">Set surface</button>
         <button id="measure" type="button">Measure</button>
         <button id="reset-view" type="button">Reset view</button>
         <button id="snapshot" type="button">Save snapshot</button>
       </div>
+    </section>
+
+    <section id="grid-panel" hidden aria-labelledby="grid-title">
+      <form id="grid-form" autocomplete="off">
+        <h2 id="grid-title">Calibrate from grid</h2>
+        <label>Squares across <input id="grid-columns" type="number" min="1" max="60" value="5" required></label>
+        <label>Squares down <input id="grid-rows" type="number" min="1" max="60" value="3" required></label>
+        <label>Size of one square <input id="grid-square" type="text" size="8"></label>
+        <label title="From the lens to the grid at the middle of the picture">Tape-measured distance (optional)
+          <input id="grid-distance" type="text" size="8"></label>
+        <button id="grid-submit" class="primary">Find grid</button>
+        <button id="grid-restart" type="button">Start over</button>
+        <button id="grid-cancel" type="button">Cancel</button>
+        <p id="grid-message" role="status"></p>
+      </form>
     </section>
 
     <section id="measurements" hidden aria-labelledby="measurements-title">
@@ -84,7 +108,7 @@
       </div>
       <table>
         <thead><tr>
-          <th>#</th><th>Name</th><th>Recorded</th><th>Now</th><th>Width × height</th><th>Near – far</th><th></th>
+          <th>#</th><th>Name</th><th>Recorded</th><th>Now</th><th>Width × height</th><th>Near – far</th><th>X, Y from surface</th><th>Height</th><th></th>
         </tr></thead>
         <tbody id="measurement-rows"></tbody>
       </table>
@@ -99,15 +123,18 @@
   </footer>
 
   <dialog id="calibrate" aria-labelledby="calibrate-title">
-    <form id="calibrate-form">
+    <form id="calibrate-form" autocomplete="off">
       <h2 id="calibrate-title">Calibrate</h2>
       <p id="calibrate-name"></p>
-      <p>Measure the real object and enter what you know. All readings from this camera are corrected to match.</p>
-      <label>Distance from the camera (cm)
-        <input id="calibrate-distance" type="number" min="1" max="100000" step="any">
+      <p>Measure the real object and enter what you know, such as 11 1/2 in or 292 mm. All readings from this camera are corrected to match.</p>
+      <label id="calibrate-distance-row">Distance from the camera
+        <input id="calibrate-distance" type="text">
       </label>
-      <label id="calibrate-width-row">Width of the box (cm)
-        <input id="calibrate-width" type="number" min="0.1" max="100000" step="any">
+      <label id="calibrate-width-row">Width of the box
+        <input id="calibrate-width" type="text">
+      </label>
+      <label id="calibrate-height-row">Height above or below the surface
+        <input id="calibrate-height" type="text">
       </label>
       <p id="calibrate-error" role="alert"></p>
       <div class="dialog-actions">

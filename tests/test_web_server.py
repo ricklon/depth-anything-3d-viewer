@@ -6,7 +6,7 @@ pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from starlette.websockets import WebSocketDisconnect  # noqa: E402
-from web_fakes import INFO, FakeEstimator  # noqa: E402
+from web_fakes import INFO, FakeEstimator, grid_picture  # noqa: E402
 
 from da3d.estimators import DepthPrediction, DepthSemantics  # noqa: E402
 from da3d.web.protocol import FLAG_METRIC, HEADER, encode_depth  # noqa: E402
@@ -145,3 +145,29 @@ def test_newest_page_takes_over(client):
                 first.receive_json()
             assert closed.value.code == CLOSE_REPLACED
             assert start(second) == {"type": "ready"}
+
+
+def grid_request(client, picture, corners, headers=None, **changes):
+    params = {"columns": 5, "rows": 3, "square": 0.0254, "focal": 470} | changes
+    params["corners"] = ",".join(str(value) for value in np.ravel(corners))
+    body = picture if isinstance(picture, bytes) else cv2.imencode(".png", picture)[1].tobytes()
+    return client.post("/api/grid", params=params, content=body, headers=headers)
+
+
+def test_grid_endpoint_measures_and_explains_failures(client):
+    picture, corners = grid_picture()
+
+    assert grid_request(client, picture, corners).json()["focal"] == pytest.approx(450, rel=0.03)
+    assert "number of squares" in grid_request(client, picture, corners, columns=4).json()["error"]
+
+
+def test_grid_endpoint_rejects_other_sites_and_bad_requests(client):
+    picture, corners = grid_picture()
+    evil = {"origin": "http://evil.example"}
+
+    assert grid_request(client, picture, corners, headers=evil).status_code == 403
+    assert grid_request(client, picture, corners, columns=1000).status_code == 422
+    assert grid_request(client, picture, corners, square="nan").status_code == 422
+    assert grid_request(client, picture, corners[:3]).status_code == 400
+    assert grid_request(client, b"not a picture", corners).status_code == 400
+    assert grid_request(client, b"x" * (4 * 1024 * 1024 + 1), corners).status_code == 413

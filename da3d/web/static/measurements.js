@@ -1,5 +1,6 @@
 // The measurement overlay, list, calibration dialog and CSV download.
-import { calibrate, formatDepth, formatLength, read, resolve, toCsv } from './measure.js';
+import { calibrate, formatDepth, fromSurface, read, resolve, toCsv } from './measure.js';
+import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const DRAG_PIXELS = 6; // Shorter drags count as clicks.
@@ -21,12 +22,13 @@ function shapeNode(tag, attributes, text = '') {
 }
 
 export class Measurements {
-  /** getCalibration(source) and setCalibration(source, value) are supplied by the page. */
-  constructor({ getCalibration, setCalibration, showStatus }) {
-    Object.assign(this, { getCalibration, setCalibration, showStatus });
+  /** getCalibration(source), setCalibration(source, value) and getUnit() come from the page. */
+  constructor({ getCalibration, setCalibration, getUnit, showStatus }) {
+    Object.assign(this, { getCalibration, setCalibration, getUnit, showStatus });
     this.overlay = $('overlay');
     this.frame = null;
     this.draft = null;
+    this.choosingSurface = false;
     this.items = [];
     try {
       // Kept for this tab only, so that a refresh does not lose them.
@@ -71,7 +73,7 @@ export class Measurements {
       this.draft = null;
       this.#add(shape);
     });
-    const cancel = () => { this.draft = null; this.#drawOverlay(); };
+    const cancel = () => { this.draft = null; this.chooseSurface(false); this.#drawOverlay(); };
     overlay.addEventListener('pointercancel', cancel);
     addEventListener('keydown', (event) => { if (event.key === 'Escape') cancel(); });
 
@@ -117,11 +119,38 @@ export class Measurements {
     }
     this.showStatus();
     const id = this.nextId++;
+    const surface = this.choosingSurface && depth.metric;
+    if (surface) this.#dropSurface(source);
+    this.chooseSurface(false);
     this.items.push({
+      surface,
       id, shape, reading, source, metric: depth.metric, time: new Date().toISOString(),
-      frame: [depth.width, depth.height], name: `${shape.width ? 'Box' : 'Point'} ${id}`,
+      frame: [depth.width, depth.height], name: `${surface ? 'Surface' : shape.width ? 'Box' : 'Point'} ${id}`,
     });
     this.#changed();
+  }
+
+  /** Make the next reading the zero for heights. */
+  chooseSurface(choosing) {
+    this.choosingSurface = choosing;
+    $('surface-hint').hidden = !choosing;
+  }
+
+  #dropSurface(source) {
+    for (const item of this.items) if (item.source === source) item.surface = false;
+  }
+
+  /** Position compared with the surface; value(item) gives its recorded or live reading. */
+  #offset(item, value, calibration = this.getCalibration(item.source)) {
+    const surface = this.items.find((other) => other.surface && other.source === item.source);
+    if (!surface || surface === item || !item.metric) return null;
+    const [here, zero] = [value(item), value(surface)];
+    if (!here || !zero) return null;
+    return fromSurface(
+      { shape: item.shape, depth: here.depth, frame: item.frame },
+      { shape: surface.shape, depth: zero.depth, frame: surface.frame },
+      calibration,
+    );
   }
 
   #changed() {
@@ -147,11 +176,15 @@ export class Measurements {
   }
 
   #drawOverlay() {
+    const unit = this.getUnit();
     const nodes = [];
     for (const item of this.items) {
       const live = this.#live(item);
       if (this.frame?.source !== item.source || !live) continue;
-      nodes.push(...this.#mark(item.shape, `${item.id}: ${formatDepth(live.depth, item.metric)}`));
+      const offset = this.#offset(item, (other) => this.#live(other));
+      const text = item.surface ? 'surface'
+        : offset ? formatSigned(offset.height, unit) : formatDepth(live.depth, item.metric, unit);
+      nodes.push(...this.#mark(item.shape, `${item.id}: ${text}`, item.surface ? 'surface' : ''));
     }
     if (this.draft) nodes.push(...this.#mark(this.#draftShape(), '', 'draft'));
     this.overlay.replaceChildren(...nodes);
@@ -176,7 +209,16 @@ export class Measurements {
     $('measurement-rows').replaceChildren(...this.items.map((item) => {
       const name = element('input', { value: item.name, ariaLabel: `Name of measurement ${item.id}` });
       name.oninput = () => { item.name = name.value; this.#save(); };
-      const cells = { recorded: element('td'), live: element('td'), size: element('td'), range: element('td') };
+      const cells = { recorded: element('td'), live: element('td'), size: element('td'), range: element('td'), offset: element('td'), height: element('td') };
+      const surface = element('button', {
+        type: 'button', textContent: item.surface ? 'Unset surface' : 'Set as surface', hidden: !item.metric,
+        onclick: () => {
+          const on = !item.surface;
+          this.#dropSurface(item.source);
+          item.surface = on;
+          this.#changed();
+        },
+      });
       const fix = element('button', {
         type: 'button', textContent: 'Calibrate', hidden: !item.metric, onclick: () => this.#openCalibration(item),
       });
@@ -187,61 +229,86 @@ export class Measurements {
       this.rows.set(item.id, cells);
       return element('tr', {}, [
         element('td', { textContent: item.id }), element('td', {}, [name]),
-        cells.recorded, cells.live, cells.size, cells.range, element('td', {}, [fix, ' ', remove]),
+        cells.recorded, cells.live, cells.size, cells.range, cells.offset, cells.height,
+        element('td', {}, [surface, ' ', fix, ' ', remove]),
       ]);
     }));
     for (const item of this.items) this.#fillRow(item);
   }
 
   #fillRow(item) {
+    const unit = this.getUnit();
     const cells = this.rows.get(item.id);
     const recorded = this.#recorded(item);
     const live = this.#live(item);
-    cells.recorded.textContent = formatDepth(recorded.depth, item.metric);
-    cells.live.textContent = live ? formatDepth(live.depth, item.metric) : '–';
-    cells.size.textContent = recorded.width ? `${formatLength(recorded.width)} × ${formatLength(recorded.height)}` : '–';
+    cells.recorded.textContent = formatDepth(recorded.depth, item.metric, unit);
+    cells.live.textContent = live ? formatDepth(live.depth, item.metric, unit) : '–';
+    const offset = this.#offset(item, (other) => this.#recorded(other));
+    cells.offset.textContent = offset ? `${formatSigned(offset.x, unit)}, ${formatSigned(offset.y, unit)}` : '–';
+    cells.height.textContent = item.surface ? 'surface' : offset ? formatSigned(offset.height, unit) : '–';
+    cells.size.textContent = recorded.width ? `${formatLength(recorded.width, unit)} × ${formatLength(recorded.height, unit)}` : '–';
     cells.range.textContent = item.shape.width
-      ? `${formatDepth(recorded.low, item.metric)} – ${formatDepth(recorded.high, item.metric)}` : '–';
+      ? `${formatDepth(recorded.low, item.metric, unit)} – ${formatDepth(recorded.high, item.metric, unit)}` : '–';
   }
 
   #openCalibration(item) {
     this.calibrating = item;
     const recorded = this.#recorded(item);
+    const unit = this.getUnit();
     $('calibrate-name').textContent = `${item.name} (${item.source})`;
     $('calibrate-distance').value = '';
-    $('calibrate-distance').placeholder = (recorded.depth * 100).toFixed(0);
+    $('calibrate-distance').placeholder = formatLength(recorded.depth, unit);
     $('calibrate-width').value = '';
-    $('calibrate-width').placeholder = recorded.width ? (recorded.width * 100).toFixed(1) : '';
+    $('calibrate-width').placeholder = recorded.width ? formatLength(recorded.width, unit) : '';
     $('calibrate-width-row').hidden = !recorded.width;
+    const offset = this.#offset(item, (other) => this.#recorded(other));
+    $('calibrate-height').value = '';
+    $('calibrate-height').placeholder = offset ? formatLength(Math.abs(offset.height), unit) : '';
+    $('calibrate-height-row').hidden = !offset;
     $('calibrate-error').textContent = '';
     $('calibrate').showModal();
   }
 
   #saveCalibration() {
     const item = this.calibrating;
-    const distance = Number($('calibrate-distance').value) / 100;
-    const width = item.shape.width ? Number($('calibrate-width').value) / 100 : 0;
-    if (!distance && !width) {
-      $('calibrate-error').textContent = 'Enter a real measurement.';
+    const lengths = ['distance', 'width', 'height']
+      .map((name) => ($(`calibrate-${name}-row`).hidden ? '' : $(`calibrate-${name}`).value))
+      .map((text) => (text.trim() ? parseLength(text, this.getUnit()) : 0));
+    if (lengths.includes(null) || !lengths.some(Boolean)) {
+      $('calibrate-error').textContent = 'Enter a length, such as 11.5 in or 292 mm.';
       return;
     }
-    const result = calibrate(item.reading, item.shape, this.getCalibration(item.source), { distance, width });
+    const [distance, width, height] = lengths;
+    const current = this.getCalibration(item.source);
+    const result = { ...current, ...calibrate(item.reading, item.shape, current, { distance, width }) };
     if (result.focal < FOCAL_RANGE[0] || result.focal > FOCAL_RANGE[1]) {
-      $('calibrate-error').textContent = 'That width does not fit that distance. Check both numbers are in centimetres.';
+      $('calibrate-error').textContent = 'That width does not fit that distance. Check both numbers and their units.';
       return;
+    }
+    if (height) {
+      const recorded = (other) => resolve(other.reading, other.shape, other.metric, result);
+      result.lift = height / Math.abs(this.#offset(item, recorded, { ...result, lift: 1 }).height);
+      if (!(result.lift > 0.05 && result.lift < 20)) {
+        $('calibrate-error').textContent = 'That height does not fit this reading. Use an object that clearly stands out from the surface.';
+        return;
+      }
     }
     this.setCalibration(item.source, result);
     $('calibrate').close();
   }
 
   #download() {
-    const round = (value) => (value === undefined ? undefined : Number(value.toFixed(4)));
+    const unit = this.getUnit();
     const csv = toCsv(this.items.map((item) => {
+      const round = (value) => (value === undefined ? undefined
+        : Number((item.metric ? toUnit(value, unit) : value).toFixed(3)));
       const value = this.#recorded(item);
       const { shape } = item;
+      const offset = item.surface ? { x: 0, y: 0, height: 0 } : this.#offset(item, (other) => this.#recorded(other));
       return [
-        item.name, shape.width ? 'box' : 'point', item.source, item.time, item.metric ? 'm' : 'relative',
+        item.name, shape.width ? 'box' : 'point', item.source, item.time, item.metric ? unit : 'relative',
         round(value.depth), round(value.width), round(value.height), round(value.low), round(value.high),
+        round(offset?.x), round(offset?.y), round(offset?.height),
         Math.round(shape.x), Math.round(shape.y), Math.round(shape.width), Math.round(shape.height),
       ];
     }));
