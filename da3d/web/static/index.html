@@ -35,9 +35,10 @@
       <form id="controls">
         <fieldset class="segmented">
           <legend>View</legend>
-          <label><input type="radio" name="view" value="mesh" checked><span>3D mesh</span></label>
+          <label><input type="radio" name="view" value="mesh" checked><span>Mesh</span></label>
           <label><input type="radio" name="view" value="pointcloud"><span>Points</span></label>
-          <label><input type="radio" name="view" value="depth"><span>2D depth</span></label>
+          <label><input type="radio" name="view" value="camera"><span>Camera</span></label>
+          <label><input type="radio" name="view" value="depth"><span>Depth</span></label>
         </fieldset>
         <label>Model quality
           <select id="input-size">
@@ -55,20 +56,40 @@
         <label class="check"><input id="trim" type="checkbox" checked> Trim stretched edges</label>
         <label class="check"><input id="metric" type="checkbox"> Metric depth (metres)</label>
         <label id="focal-row" hidden>Focal length <output id="focal-value"></output>
-          <input id="focal" type="range" min="200" max="900" step="5" value="470">
+          <input id="focal" type="range" min="100" max="3000" step="1" value="470">
         </label>
       </form>
     </aside>
 
+    <div id="workspace">
     <section id="stage">
       <canvas id="view" aria-label="3D view. Drag to rotate, scroll to zoom."></canvas>
+      <canvas id="camera-view" hidden></canvas>
       <canvas id="depth-view" hidden></canvas>
+      <svg id="overlay" hidden aria-label="Click to read depth. Drag to measure a box."></svg>
+      <p id="measure-hint" hidden></p>
       <p id="empty">Choose a source and press Start.</p>
       <div class="stage-actions">
+        <button id="measure" type="button">Measure</button>
         <button id="reset-view" type="button">Reset view</button>
         <button id="snapshot" type="button">Save snapshot</button>
       </div>
     </section>
+
+    <section id="measurements" hidden aria-labelledby="measurements-title">
+      <div class="measurements-head">
+        <h2 id="measurements-title">Measurements</h2>
+        <button id="download-measurements" type="button">Download CSV</button>
+        <button id="clear-measurements" type="button">Clear all</button>
+      </div>
+      <table>
+        <thead><tr>
+          <th>#</th><th>Name</th><th>Recorded</th><th>Now</th><th>Width × height</th><th>Near – far</th><th></th>
+        </tr></thead>
+        <tbody id="measurement-rows"></tbody>
+      </table>
+    </section>
+    </div>
   </main>
 
   <footer>
@@ -76,6 +97,26 @@
     <code id="command"></code>
     <button id="copy" type="button">Copy</button>
   </footer>
+
+  <dialog id="calibrate" aria-labelledby="calibrate-title">
+    <form id="calibrate-form">
+      <h2 id="calibrate-title">Calibrate</h2>
+      <p id="calibrate-name"></p>
+      <p>Measure the real object and enter what you know. All readings from this camera are corrected to match.</p>
+      <label>Distance from the camera (cm)
+        <input id="calibrate-distance" type="number" min="1" max="100000" step="any">
+      </label>
+      <label id="calibrate-width-row">Width of the box (cm)
+        <input id="calibrate-width" type="number" min="0.1" max="100000" step="any">
+      </label>
+      <p id="calibrate-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="calibrate-reset" type="button">Remove calibration</button>
+        <button id="calibrate-cancel" type="button">Cancel</button>
+        <button class="primary">Apply</button>
+      </div>
+    </form>
+  </dialog>
 
   <input id="file" type="file" accept="image/*,video/*" hidden>
 </body>

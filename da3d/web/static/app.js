@@ -1,4 +1,5 @@
 import { drawDepth } from './colormap.js';
+import { Measurements } from './measurements.js';
 import { decodeDepth } from './protocol.js';
 import { DepthScene } from './scene.js';
 import { FrameSource } from './source.js';
@@ -12,7 +13,34 @@ let scene = null;
 let info = { encoder: 'vits', relative: true, metric: true };
 let run = null; // The current session; null when stopped.
 let file = null;
-let latest = null;
+let latest = null; // The newest depth, kept after stopping so it can still be measured.
+
+// --- Calibration ------------------------------------------------------------
+
+const DEFAULT_CALIBRATION = { scale: 1, focal: 470 };
+let calibrations = {};
+try {
+  calibrations = JSON.parse(localStorage.getItem('calibrations')) ?? {};
+} catch { /* Start uncalibrated if the saved values are unreadable. */ }
+
+const sourceName = () => $('source').selectedOptions[0]?.text ?? '';
+const getCalibration = (name) => calibrations[name] ?? DEFAULT_CALIBRATION;
+
+function setCalibration(name, value) {
+  if (value) calibrations[name] = value;
+  else delete calibrations[name];
+  localStorage.setItem('calibrations', JSON.stringify(calibrations));
+  loadCalibration();
+  measurements.refresh();
+}
+
+/** Show the chosen camera's own focal length. */
+function loadCalibration() {
+  $('focal').value = getCalibration(sourceName()).focal;
+  applySettings();
+}
+
+const measurements = new Measurements({ getCalibration, setCalibration, showStatus });
 
 // --- Messages ---------------------------------------------------------------
 
@@ -70,6 +98,7 @@ async function openSource(onEnded) {
   const track = await source.openCamera(choice.slice('camera:'.length), onEnded);
   await listSources(); // Names are available now.
   $('source').value = `camera:${track.getSettings().deviceId}`;
+  loadCalibration();
 }
 
 // --- Session ----------------------------------------------------------------
@@ -91,6 +120,7 @@ async function start() {
     showStatus('Opening the source…');
     await openSource(() => { if (run === session) fail('The camera was disconnected.'); });
     if (run !== session) return source.close();
+    session.source = sourceName();
     showStatus('Loading the depth model…');
     connect(session);
   } catch (error) {
@@ -156,15 +186,18 @@ function showFrame(session, depth) {
   preview.height = depth.height;
   preview.getContext('2d').drawImage(source.canvas, 0, 0);
   drawDepth($('depth-preview'), depth);
-  if (view() === 'depth') drawDepth($('depth-view'), depth);
-  scene?.update(source.canvas, depth);
+  drawFlatView();
+  const { scale } = getCalibration(session.source);
+  scene?.update(source.canvas, depth.metric
+    ? { ...depth, low: depth.low * scale, high: depth.high * scale, median: depth.median * scale } : depth);
+  measurements.update({ depth, source: session.source });
 
   const now = performance.now();
   session.times.push(now);
   while (now - session.times[0] > 2000) session.times.shift();
   const span = now - session.times[0];
   const fps = span > 0 ? ((session.times.length - 1) * 1000) / span : 0;
-  const range = depth.metric ? ` · ${depth.low.toFixed(1)}–${depth.high.toFixed(1)} m` : '';
+  const range = depth.metric ? ` · ${(depth.low * scale).toFixed(1)}–${(depth.high * scale).toFixed(1)} m` : '';
   $('stats').textContent = `${fps.toFixed(0)} fps · model ${depth.inferMs.toFixed(0)} ms · ${depth.width}×${depth.height}${range}`;
 }
 
@@ -196,6 +229,19 @@ function reloadModel() {
 // --- Settings ---------------------------------------------------------------
 
 const view = () => document.querySelector('input[name=view]:checked').value;
+const isFlat = () => view() === 'camera' || view() === 'depth';
+
+/** The large picture behind the measurement overlay. */
+function drawFlatView() {
+  if (!latest) return;
+  if (view() === 'depth') drawDepth($('depth-view'), latest);
+  if (view() === 'camera') {
+    const canvas = $('camera-view');
+    canvas.width = latest.width;
+    canvas.height = latest.height;
+    canvas.getContext('2d').drawImage($('camera-preview'), 0, 0);
+  }
+}
 
 function applySettings() {
   const metric = $('metric').checked;
@@ -204,10 +250,17 @@ function applySettings() {
   $('focal-value').textContent = `${$('focal').value} px`;
   $('depth-scale-row').hidden = metric;
   $('focal-row').hidden = !metric;
-  $('view').hidden = view() === 'depth';
+  $('view').hidden = isFlat();
+  $('camera-view').hidden = view() !== 'camera';
   $('depth-view').hidden = view() !== 'depth';
-  $('reset-view').hidden = view() === 'depth';
-  if (view() === 'depth' && latest) drawDepth($('depth-view'), latest);
+  $('overlay').toggleAttribute('hidden', !isFlat());
+  $('reset-view').hidden = isFlat();
+  $('measure').hidden = isFlat();
+  $('measure-hint').hidden = !isFlat();
+  $('measure-hint').textContent = metric
+    ? 'Click for distance. Drag a box for size.'
+    : 'Click or drag to compare depth. Turn on Metric depth for real distances.';
+  drawFlatView();
   scene?.apply({
     view: view(), detail: subsample(), strength: Number($('depth-scale').value),
     trim: $('trim').checked, focal: Number($('focal').value),
@@ -221,7 +274,7 @@ const subsample = () => 5 - Number($('detail').value);
 function command() {
   const choice = $('source').value;
   const words = ['uv run da3d'];
-  const is3d = view() !== 'depth';
+  const is3d = !isFlat();
   const fromFile = choice === 'file';
   const isImage = fromFile && file.type.startsWith('image/');
   const quoted = fromFile ? `'${file.name.replaceAll("'", "'\\''")}'` : '';
@@ -237,13 +290,15 @@ function command() {
   if ($('metric').checked) {
     words.push('--metric');
     if (is3d || isImage) words.push(`--focal-length-x ${$('focal').value}`, `--focal-length-y ${$('focal').value}`);
+    const { scale } = getCalibration(sourceName());
+    if (scale !== 1 && (isImage || (is3d && !fromFile))) words.push(`--metric-depth-scale ${scale.toFixed(3)}`);
   }
   return words.join(' ');
 }
 
 async function snapshot() {
-  const is3d = view() !== 'depth';
-  const canvas = is3d ? $('view') : $('depth-view');
+  const is3d = !isFlat();
+  const canvas = is3d ? $('view') : $(`${view()}-view`);
   if (!latest) return showStatus('Start a source before saving a snapshot.', true);
   if (is3d) scene.render(); // WebGL clears its image after each display refresh.
   canvas.toBlob((blob) => {
@@ -261,6 +316,20 @@ $('start').onclick = start;
 $('stop').onclick = stop;
 $('reset-view').onclick = () => scene?.resetView();
 $('snapshot').onclick = snapshot;
+$('measure').onclick = () => {
+  document.querySelector('input[value=camera]').checked = true;
+  if (info.metric && !$('metric').checked) {
+    $('metric').checked = true;
+    reloadModel();
+  }
+  applySettings();
+};
+$('focal').addEventListener('input', () => {
+  const name = sourceName();
+  calibrations[name] = { ...getCalibration(name), focal: Number($('focal').value) };
+  localStorage.setItem('calibrations', JSON.stringify(calibrations));
+  measurements.refresh();
+});
 $('copy').onclick = async () => {
   await navigator.clipboard.writeText($('command').textContent);
   $('copy').textContent = 'Copied';
@@ -279,7 +348,7 @@ $('source').addEventListener('change', () => {
     return;
   }
   lastSource = $('source').value;
-  applySettings();
+  loadCalibration();
   if (run) start(); // Switch straight to the new source.
 });
 $('file').addEventListener('change', async () => {
@@ -288,7 +357,7 @@ $('file').addEventListener('change', async () => {
   $('file').value = '';
   await listSources();
   $('source').value = lastSource = 'file';
-  applySettings();
+  loadCalibration();
   start();
 });
 navigator.mediaDevices?.addEventListener('devicechange', listSources);
@@ -305,7 +374,7 @@ if (!info.metric) $('metric').parentElement.title = 'The metric model is not dow
 if (!info.relative) showStatus('The depth model is not downloaded. Run: uv run da3d bootstrap', true);
 await listSources();
 lastSource = $('source').value;
-applySettings();
+loadCalibration();
 
 // ?source=<part of a camera name, or "pattern">&autostart=1 opens ready to go.
 const wanted = query.get('source')?.toLowerCase();
@@ -317,7 +386,7 @@ if (wanted) {
     } catch (error) { showStatus(explain(error), true); }
   }
   const match = [...$('source').options].find((o) => o.value === wanted || o.text.toLowerCase().includes(wanted));
-  if (match) { $('source').value = lastSource = match.value; applySettings(); }
+  if (match) { $('source').value = lastSource = match.value; loadCalibration(); }
   else showStatus(`No source matches “${wanted}”.`, true);
   if (match && query.has('autostart')) start();
 }
