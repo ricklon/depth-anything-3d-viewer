@@ -493,8 +493,8 @@ def test_heights_from_two_pictures(page, tmp_path):
     expect(page.locator("#pair-save")).to_be_enabled()
 
 
-def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
-    """The page finds the matching spot itself, and says so when it cannot."""
+def save_speckled_example(tmp_path, focal=609):
+    """An example file with a 30 mm high speckled square. Returns its pictures and pixels."""
     tops = [(0.03, 0.082, 0.045, 0.03)]
     marks = [(0.0525, 0.1045, 0.03)]
     shots = [
@@ -505,7 +505,7 @@ def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
         "format": "da3d-heights", "version": 1, "columns": 5, "rows": 3, "square": 0.0254,
         "points": [], "views": [
             {
-                "source": "test", "focal": 609, "clicks": places[:4].tolist(),
+                "source": "test", "focal": focal, "clicks": places[:4].tolist(),
                 "picture": "data:image/png;base64,"
                 + base64.b64encode(cv2.imencode(".png", picture)[1]).decode(),
             }
@@ -513,6 +513,12 @@ def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
         ],
     }
     (tmp_path / "example.json").write_text(json.dumps(example))
+    return shots
+
+
+def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
+    """The page finds the matching spot itself, and says so when it cannot."""
+    shots = save_speckled_example(tmp_path)
     page.click("#pair-open")
     expect(page.locator("#pair-steps [aria-current]")).to_have_text("Take 2 pictures")
     page.set_input_files("#pair-file", tmp_path / "example.json")
@@ -569,6 +575,44 @@ def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
     rows.first.get_by_role("button", name="Delete").click()
     expect(rows).to_have_count(0)
     expect(message).to_contain_text("1 that used its height")
+
+
+def test_a_known_height_corrects_the_focal_length(page, tmp_path):
+    shots = save_speckled_example(tmp_path, focal=570)
+    page.evaluate(
+        """localStorage.setItem('calibrations', JSON.stringify(
+            { test: { scale: 2, focal: 427.5, normal: [0, 0.1, 0.995] } }))"""
+    )
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#pair-open")
+    page.set_input_files("#pair-file", tmp_path / "example.json")
+    message = page.locator("#pair-message")
+    expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
+    place = """(svg, [x, y]) => {
+        const p = new DOMPoint(x + 0.5, y + 0.5).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+    }"""
+    first = page.locator(".pair-view svg").first
+    page.mouse.click(*first.evaluate(place, shots[0][1][4].tolist()))
+    rows = page.locator("#pair-rows-body tr")
+    expect(rows.first.locator("td").nth(2)).to_have_text(re.compile(r"^\+2[789]\.\d mm$"))
+
+    calibrate = rows.first.get_by_role("button", name="Calibrate")
+    known = page.get_by_label("Height 1 measured by hand")
+    known.fill("5 mm")
+    expect(calibrate).to_be_disabled()
+    known.fill("80 mm")
+    calibrate.click()
+    expect(message).to_contain_text("No sensible focal length")
+    known.fill("30 mm")
+    calibrate.click()
+    expect(message).to_contain_text("saved for this camera")
+    expect(rows.first.locator("td").nth(2)).to_have_text("+30.0 mm")
+    expect(page.locator("#pair-under")).to_have_text(re.compile(r"points found|\+30"), timeout=20000)
+    saved = page.evaluate("JSON.parse(localStorage.getItem('calibrations')).test")
+    assert saved["focal"] == pytest.approx(456.75, rel=0.025)
+    assert saved["scale"] == pytest.approx(2 * saved["focal"] / 427.5)
 
 
 def test_switching_source_mid_frame_keeps_working(page, monkeypatch):

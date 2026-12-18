@@ -2,6 +2,9 @@
 const MAX_SIDE = 480; // Matches the default --max-res of `da3d webcam3d`.
 const MAX_STILL_SIDE = 1920; // The server's limit.
 
+/** How much a picture shrinks to become a frame for the model. */
+export const frameScale = (width, height) => Math.min(1, MAX_SIDE / Math.max(width, height));
+
 export class FrameSource {
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -13,7 +16,7 @@ export class FrameSource {
   }
 
   #fit(width, height) {
-    const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
+    const scale = frameScale(width, height);
     this.canvas.width = Math.round(width * scale);
     this.canvas.height = Math.round(height * scale);
   }

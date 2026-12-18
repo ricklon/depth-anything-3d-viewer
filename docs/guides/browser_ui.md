@@ -130,6 +130,11 @@ sides: rounded edges and shiny surfaces do not.
 
 To check a result, type the real height under **Measured by hand**; **Off by** shows the difference.
 
+If all heights are off by a similar percentage, the focal length is wrong. Measure one tall, sharp
+point with a caliper, type its height and press **Calibrate** beside it. This corrects every height
+and the saved calibration for that camera. Then check an object of a different height: the one you
+calibrated from will always look right.
+
 **Save example** downloads one file with both pictures, your clicks, the grid size and the focal
 length. **Open example** loads it later, with no camera or model running, and works the heights out
 again from the pictures. The file contains your photos, so look at them before sharing it. Reloading

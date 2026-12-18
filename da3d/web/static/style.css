@@ -121,3 +121,4 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
 #pair-legend[hidden] { display: none; }
 #pair-legend .scale { width: 120px; height: 10px; border-radius: 5px; background: linear-gradient(to right in hsl longer hue, hsl(240 100% 55%), hsl(0 100% 55%)); }
 #pair-under { min-width: 150px; font-weight: 600; }
+#pair-results td:last-child { text-align: right; white-space: nowrap; }

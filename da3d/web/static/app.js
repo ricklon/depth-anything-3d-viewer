@@ -4,7 +4,7 @@ import { Measurements } from './measurements.js';
 import { PairHeights } from './pair.js';
 import { decodeDepth } from './protocol.js';
 import { DepthScene } from './scene.js';
-import { FrameSource } from './source.js';
+import { FrameSource, frameScale } from './source.js';
 import { formatLength } from './units.js';
 
 const $ = (id) => document.getElementById(id);
@@ -58,6 +58,19 @@ const pair = new PairHeights({
     if (!normal) throw new Error('Close this and use Calibrate from grid for this camera first.');
     const canvas = source.still();
     return { canvas, source: name, focal: (focal * canvas.width) / source.canvas.width };
+  },
+  saveFocal(name, focal, canvas) {
+    const saved = calibrations[name];
+    if (!saved?.normal) return false;
+    const value = focal * frameScale(canvas.width, canvas.height);
+    // The grid still looks the same size, so a longer focal length means it is further away.
+    const change = value / saved.focal;
+    const [x, y, z] = saved.normal;
+    const length = Math.hypot(x * change, y * change, z);
+    setCalibration(name, {
+      ...saved, focal: value, scale: saved.scale * change, normal: [x * change, y * change, z].map((part) => part / length),
+    });
+    return true;
   },
   onToggle: () => $('workspace').classList.toggle('pairing', pair.active),
 });

@@ -7,6 +7,8 @@ import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
 const SVG = 'http://www.w3.org/2000/svg';
 const ZOOM = 5;
 const MAX_MISMATCH = 4; // Pixels; clicks that disagree by more are probably different points.
+const MIN_KNOWN_HEIGHT = 0.02; // Metres; a click error on anything lower would spoil the focal length.
+const MAX_FOCAL_CHANGE = 1.25;
 const SPOT_REACH = 6; // Pixels from a click to a coloured point.
 const $ = (id) => document.getElementById(id);
 
@@ -37,15 +39,19 @@ function download(content, type, name) {
 }
 
 export class PairHeights {
-  /** takePicture() returns { canvas, source, focal }, or throws an Error that says why not. */
-  constructor({ takePicture, getUnit, onToggle }) {
-    Object.assign(this, { takePicture, getUnit, onToggle });
+  /**
+   * takePicture() returns { canvas, source, focal }, or throws an Error that says why not.
+   * saveFocal(source, focal, canvas) updates that camera's calibration, and returns whether it had one.
+   */
+  constructor({ takePicture, saveFocal, getUnit, onToggle }) {
+    Object.assign(this, { takePicture, saveFocal, getUnit, onToggle });
     this.views = [null, null];
     this.points = [];
     this.pending = null; // A point clicked in the first picture only.
     this.plain = null; // The pending point, if the server found nothing to match there.
     this.spots = []; // Places the server could match in both pictures.
     this.finding = false;
+    this.notice = ''; // The result of calibrating, until the next point.
     this.nextId = 1;
     this.sides = [0, 1].map((index) => {
       const root = document.querySelectorAll('.pair-view')[index];
@@ -131,6 +137,7 @@ export class PairHeights {
         + 'Or, if you clicked an edge, click where the dashed line crosses it in picture 2. Esc cancels.';
     }
     if (this.pending) return 'Now click the same point in picture 2. It lies on the dashed line. Esc cancels.';
+    if (this.notice) return this.notice;
     if (this.finding) return 'Grids matched. Looking for points to measure…';
     return `Grids matched. The camera moved ${formatLength(distanceBetween(first.camera, second.camera), this.getUnit())}. `
       + 'The grid is 0 mm. In picture 1, click a coloured point, or any corner or mark, to measure its height.';
@@ -142,6 +149,7 @@ export class PairHeights {
     this.points = [];
     this.spots = [];
     this.finding = false;
+    this.notice = '';
     for (const view of this.views) if (view) view.camera = null;
     this.refresh();
   }
@@ -242,6 +250,7 @@ export class PairHeights {
 
   #add(pixels, result) {
     this.pending = null;
+    this.notice = '';
     let item = this.points.find((point) => apart(point.pixels[0], pixels[0]) < 0.5);
     if (!item) {
       const id = this.nextId++;
@@ -276,6 +285,7 @@ export class PairHeights {
   async #measure(at) {
     const run = {};
     this.run = run;
+    this.notice = '';
     const plain = this.pending === this.plain ? this.pending : null;
     this.pending = null;
     const measured = this.points.filter(({ from }) => !from);
@@ -324,12 +334,27 @@ export class PairHeights {
     const run = {};
     this.run = run;
     $('pair-submit').disabled = true;
+    const { replies, error } = await this.#askGrids(square);
+    if (this.run !== run) return;
+    $('pair-submit').disabled = false;
+    if (error) return this.#message(error, true);
+    this.#useCameras(replies);
+  }
+
+  #useCameras(replies) {
+    this.spots = []; // Their heights came from the old cameras.
+    this.views.forEach((view, index) => { Object.assign(view, { camera: replies[index].camera, found: replies[index].corners }); });
+    this.#showSpots();
+  }
+
+  /** Find both cameras from the grid, with each focal length multiplied by change. */
+  async #askGrids(square, change = 1) {
     let error = '';
     const replies = await Promise.all(this.views.map(async ({ canvas, clicks, focal }, index) => {
       try {
         const query = new URLSearchParams({
           corners: clicks.flat().map((value) => Math.max(0, value).toFixed(2)).join(','),
-          columns: $('pair-columns').value, rows: $('pair-rows').value, square, focal, exact: true,
+          columns: $('pair-columns').value, rows: $('pair-rows').value, square, focal: focal * change, exact: true,
         });
         const body = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.95); });
         const response = await fetch(`/api/grid?${query}`, { method: 'POST', body });
@@ -343,17 +368,58 @@ export class PairHeights {
         return null;
       }
     }));
-    if (this.run !== run) return;
-    $('pair-submit').disabled = false;
     if (!error && replies[0].firstSide !== replies[1].firstSide) {
       error = 'The first corner is not the same one in both pictures. Press Click corners again and start at the same corner.';
     }
     if (!error && distanceBetween(replies[0].camera, replies[1].camera) < 0.1 * replies[0].distance) {
       error = 'The camera hardly moved between the pictures. Move it further and retake picture 2.';
     }
-    if (error) return this.#message(error, true);
-    this.views.forEach((view, index) => { Object.assign(view, { camera: replies[index].camera, found: replies[index].corners }); });
-    this.#showSpots();
+    return { replies, error };
+  }
+
+  /** Correct the focal length so that a measured point gets its real height. */
+  async #calibrateFrom(item) {
+    const { views } = this;
+    if (views[0].source !== views[1].source) {
+      return this.#message('To calibrate, take both pictures with the same camera.', true);
+    }
+    const square = parseLength($('pair-square').value, this.getUnit());
+    const { actual, pixels } = item;
+    const run = {};
+    this.run = run;
+    this.pending = null;
+    this.#message('Calibrating…');
+    const attempt = async (change) => {
+      const { replies, error } = await this.#askGrids(square, change);
+      const result = error ? null : triangulate(replies[0].camera, pixels[0], replies[1].camera, pixels[1]);
+      return result && { change, replies, height: result.point[2] };
+    };
+    // Height rises almost in a straight line with focal length, so a few guesses are enough.
+    let [before, best] = await Promise.all([attempt(1), attempt(1.05)]);
+    for (let tries = 0; before && best && tries < 6 && Math.abs(best.height - actual) > 2e-5; tries += 1) {
+      const slope = (best.height - before.height) / (best.change - before.change);
+      const change = best.change + (actual - best.height) / slope;
+      if (!(slope > 0) || change > MAX_FOCAL_CHANGE || change < 1 / MAX_FOCAL_CHANGE) best = null;
+      else [before, best] = [best, await attempt(change)];
+    }
+    if (this.run !== run) return;
+    if (!before || !best || Math.abs(best.height - actual) > 2e-4) {
+      return this.#message('No sensible focal length gives that height. Check the height you typed, '
+        + 'and that the point is marked on the same spot in both pictures.', true);
+    }
+    for (const view of views) view.focal *= best.change;
+    const cameras = best.replies.map(({ camera }) => camera);
+    for (const point of this.points.filter(({ from }) => !from)) {
+      Object.assign(point, triangulate(cameras[0], point.pixels[0], cameras[1], point.pixels[1]));
+    }
+    this.#useCameras(best.replies);
+    for (const point of this.points.filter(({ from }) => from)) Object.assign(point, this.#level(point.pixels[0], point.from));
+    const saved = this.saveFocal(views[0].source, views[0].focal, views[0].canvas);
+    const percent = (best.change - 1) * 100;
+    this.notice = `Focal length changed by ${percent < 0 ? '−' : '+'}${Math.abs(percent).toFixed(1)}% to match point ${item.id}`
+      + `${saved ? ', and saved for this camera' : '. It was not saved, because this camera is not calibrated in this browser'}. `
+      + 'Check it against another object of known height.';
+    this.refresh();
   }
 
   #draw() {
@@ -464,7 +530,17 @@ export class PairHeights {
       actual.ariaLabel = `Height ${item.id} measured by hand`;
       actual.value = item.actual ? formatLength(item.actual, unit) : '';
       const off = document.createElement('span');
-      const compare = () => { off.textContent = item.actual ? formatSigned(height - item.actual, unit) : ''; };
+      const calibrate = document.createElement('button');
+      calibrate.type = 'button';
+      calibrate.textContent = 'Calibrate';
+      calibrate.title = `Correct this camera's focal length from the height measured by hand. Needs a measured point at least ${formatLength(MIN_KNOWN_HEIGHT, unit)} high.`;
+      calibrate.onclick = () => this.#calibrateFrom(item);
+      const buttons = document.createElement('span');
+      buttons.append(calibrate, ' ', remove);
+      const compare = () => {
+        off.textContent = item.actual ? formatSigned(height - item.actual, unit) : '';
+        calibrate.disabled = Boolean(item.from) || !(item.actual >= MIN_KNOWN_HEIGHT);
+      };
       actual.oninput = () => {
         item.actual = parseLength(actual.value, unit);
         actual.setAttribute('aria-invalid', Boolean(actual.value.trim()) && !item.actual);
@@ -473,7 +549,7 @@ export class PairHeights {
       compare();
       for (const content of [
         item.id, name, formatSigned(height, unit), item.from ? `same as point ${item.from.id}` : `± ${formatLength(item.error, unit)}`, actual, off,
-        `${formatSigned(x, unit)}, ${formatSigned(y, unit)}`, remove,
+        `${formatSigned(x, unit)}, ${formatSigned(y, unit)}`, buttons,
       ]) row.insertCell().append(content);
       return row;
     }));
