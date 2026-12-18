@@ -1,4 +1,5 @@
 // Measure heights above a grid from two pictures, without using the depth model.
+import { readExample, writeExample } from './example.js';
 import { toCsv } from './measure.js';
 import { distanceBetween, guideLine, triangulate } from './triangulate.js';
 import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
@@ -22,6 +23,14 @@ function aroundBlock(clicks) {
   const sorted = [...clicks].sort((a, b) => angle(a) - angle(b));
   const start = sorted.indexOf(clicks[0]);
   return [...sorted.slice(start), ...sorted.slice(0, start)];
+}
+
+function download(content, type, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([content], { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 export class PairHeights {
@@ -51,6 +60,13 @@ export class PairHeights {
     };
     $('pair-close').onclick = () => this.close();
     $('pair-download').onclick = () => this.#download();
+    $('pair-save').onclick = () => this.#save();
+    $('pair-load').onclick = () => $('pair-file').click();
+    $('pair-file').onchange = () => {
+      const [file] = $('pair-file').files;
+      $('pair-file').value = ''; // Let the same file be opened again.
+      if (file) this.#load(file);
+    };
     addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !this.pending) return;
       this.pending = null;
@@ -124,14 +140,59 @@ export class PairHeights {
     } catch (error) {
       return this.#message(error.message, true);
     }
-    this.views[index] = { ...picture, clicks: [], camera: null };
+    this.#show(index, { ...picture, clicks: [], camera: null });
+    this.#unmatch();
+  }
+
+  #show(index, view) {
+    this.views[index] = view;
     const { canvas, overlay, take } = this.sides[index];
-    canvas.width = picture.canvas.width;
-    canvas.height = picture.canvas.height;
-    canvas.getContext('2d').drawImage(picture.canvas, 0, 0);
+    canvas.width = view.canvas.width;
+    canvas.height = view.canvas.height;
+    canvas.getContext('2d').drawImage(view.canvas, 0, 0);
     overlay.setAttribute('viewBox', `0 0 ${canvas.width} ${canvas.height}`);
     take.textContent = `Retake picture ${index + 1}`;
+  }
+
+  #save() {
+    const count = (id) => ($(id).validity.valid ? Number($(id).value) : null);
+    const text = writeExample({
+      views: this.views, points: this.points, columns: count('pair-columns'), rows: count('pair-rows'),
+      square: parseLength($('pair-square').value, this.getUnit()),
+    });
+    const time = new Date().toISOString().slice(0, 19).replaceAll(':', '');
+    download(text, 'application/json', `da3d-heights-${time}.json`);
+  }
+
+  /** Open a saved example and work its heights out again from the pictures. */
+  async #load(file) {
+    const run = {};
+    this.run = run;
+    let example;
+    try {
+      example = await readExample(await file.text());
+    } catch {
+      return this.#message(`${file.name} is not a saved two-picture example.`, true);
+    }
+    if (this.run !== run) return; // The user did something else meanwhile.
+    const { views, points, columns, rows, square } = example;
+    const unit = this.getUnit();
+    $('pair-columns').value = columns ?? '';
+    $('pair-rows').value = rows ?? '';
+    $('pair-square').value = square ? `${Number(toUnit(square, unit).toFixed(4))} ${unit}` : '';
+    views.forEach((view, index) => this.#show(index, view));
     this.#unmatch();
+    if (!columns || !rows || !square || views.some((view) => view.clicks.length < 4)) return;
+    await this.#match();
+    if (!this.#ready || this.views[0] !== views[0] || this.views[1] !== views[1]) return;
+    const lost = [];
+    for (const { name, pixels, actual } of points) {
+      const result = triangulate(views[0].camera, pixels[0], views[1].camera, pixels[1]);
+      if (result && result.mismatch <= MAX_MISMATCH) this.points.push({ id: this.nextId++, name, pixels, actual, ...result });
+      else lost.push(name);
+    }
+    this.refresh();
+    if (lost.length) this.#message(`These saved points no longer match between the pictures: ${lost.join(', ')}.`, true);
   }
 
   #position(index, event) {
@@ -206,6 +267,7 @@ export class PairHeights {
   }
 
   #draw() {
+    $('pair-save').disabled = !this.views.every(Boolean);
     $('pair-submit').disabled = !this.views.every((view) => view?.clicks.length === 4) || this.#ready;
     for (const [index, { overlay, canvas }] of this.sides.entries()) {
       const view = this.views[index];
@@ -276,8 +338,20 @@ export class PairHeights {
       remove.textContent = 'Delete';
       remove.onclick = () => { this.points = this.points.filter((other) => other !== item); this.refresh(); };
       const [x, y, height] = item.point;
+      const actual = document.createElement('input');
+      actual.size = 8;
+      actual.ariaLabel = `Height ${item.id} measured by hand`;
+      actual.value = item.actual ? formatLength(item.actual, unit) : '';
+      const off = document.createElement('span');
+      const compare = () => { off.textContent = item.actual ? formatSigned(height - item.actual, unit) : ''; };
+      actual.oninput = () => {
+        item.actual = parseLength(actual.value, unit);
+        actual.setAttribute('aria-invalid', Boolean(actual.value.trim()) && !item.actual);
+        compare();
+      };
+      compare();
       for (const content of [
-        item.id, name, formatSigned(height, unit), `± ${formatLength(item.error, unit)}`,
+        item.id, name, formatSigned(height, unit), `± ${formatLength(item.error, unit)}`, actual, off,
         `${formatSigned(x, unit)}, ${formatSigned(y, unit)}`, remove,
       ]) row.insertCell().append(content);
       return row;
@@ -288,13 +362,11 @@ export class PairHeights {
     const unit = this.getUnit();
     const round = (value) => Number(toUnit(value, unit).toFixed(3));
     const csv = toCsv(
-      this.points.map(({ name, point: [x, y, height], error }) => [name, unit, round(height), round(error), round(x), round(y)]),
-      ['name', 'unit', 'height', 'height_error', 'x', 'y'],
+      this.points.map(({ name, point: [x, y, height], error, actual }) => [
+        name, unit, round(height), round(error), round(x), round(y), actual ? round(actual) : '',
+      ]),
+      ['name', 'unit', 'height', 'height_error', 'x', 'y', 'measured_by_hand'],
     );
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    link.download = 'da3d-heights.csv';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    download(csv, 'text/csv', 'da3d-heights.csv');
   }
 }

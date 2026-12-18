@@ -1,5 +1,6 @@
 """Drives the real page in Chromium with a fake model and Chromium's fake camera."""
 
+import json
 import re
 import threading
 import time
@@ -440,13 +441,49 @@ def test_heights_from_two_pictures(page, tmp_path):
     for row, (x, y, height) in zip(rows.all(), marks):
         text = row.locator("td").nth(2).inner_text().replace("−", "-")
         assert float(text.split()[0]) == pytest.approx(height * 1000, abs=1.5)
-        seen = row.locator("td").nth(4).inner_text().replace("−", "-").replace(" mm", "").split(",")
+        seen = row.locator("td").nth(6).inner_text().replace("−", "-").replace(" mm", "").split(",")
         assert [float(v) for v in seen] == pytest.approx([x * 1000, -y * 1000], abs=1.5)
 
     click(0, views[0][4])
     click(1, views[1][4] + [0, 40])
     expect(page.locator("#pair-message")).to_contain_text("does not match")
     expect(rows).to_have_count(3)
+
+    # A saved example gives the same heights in a new page, without a camera or calibration.
+    page.get_by_label("Name of height 1").fill("Block")
+    page.get_by_label("Height 1 measured by hand").fill("2 in")
+    expect(rows.first.locator("td").nth(5)).to_have_text(re.compile(r"^−[01]\.\d mm$"))
+    heights = [row.locator("td").nth(2).inner_text() for row in rows.all()]
+    with page.expect_download() as download:
+        page.click("#pair-save")
+    saved = tmp_path / "example.json"
+    download.value.save_as(saved)
+    page.evaluate("localStorage.clear()")
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#pair-open")
+    expect(page.locator("#pair-save")).to_be_disabled()
+    page.set_input_files("#pair-file", saved)
+    expect(page.locator("#pair-message")).to_contain_text("Grids matched")
+    expect(rows).to_have_count(3)
+    assert [row.locator("td").nth(2).inner_text() for row in rows.all()] == heights
+    expect(page.get_by_label("Name of height 1")).to_have_value("Block")
+    expect(page.get_by_label("Height 1 measured by hand")).to_have_value("50.8 mm")
+
+    # A file without clicks still brings the pictures back, and a wrong file changes nothing.
+    example = json.loads(saved.read_text())
+    (tmp_path / "wrong.json").write_text(json.dumps({**example, "views": example["views"][:1]}))
+    page.set_input_files("#pair-file", tmp_path / "wrong.json")
+    expect(page.locator("#pair-message")).to_contain_text("wrong.json is not a saved")
+    expect(rows).to_have_count(3)
+    for view in example["views"]:
+        view["clicks"] = []
+    example.update(columns=None, rows=None, square=None, points=[])
+    (tmp_path / "pictures.json").write_text(json.dumps(example))
+    page.set_input_files("#pair-file", tmp_path / "pictures.json")
+    expect(page.locator("#pair-message")).to_contain_text("Picture 1: click the 4 outside corners")
+    expect(rows).to_have_count(0)
+    expect(page.locator("#pair-save")).to_be_enabled()
 
 
 def test_switching_source_mid_frame_keeps_working(page, monkeypatch):

@@ -112,3 +112,4 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
 #loupe { position: fixed; z-index: 10; border: 2px solid var(--accent); border-radius: 8px; pointer-events: none; }
 .pair-view .block { stroke-dasharray: 3 3; opacity: .8; }
 @container (max-aspect-ratio: 1) { .pair-views { flex-direction: column; } }
+#pair-results [aria-invalid=true] { border-color: var(--error); }

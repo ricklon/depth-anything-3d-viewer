@@ -98,12 +98,15 @@
         <label>Size of one square <input id="pair-square" type="text" size="8"></label>
         <button id="pair-submit" class="primary" disabled>Match grids</button>
         <button id="pair-restart" type="button">Click corners again</button>
+        <button id="pair-save" type="button" disabled>Save example</button>
+        <button id="pair-load" type="button">Open example</button>
         <button id="pair-close" type="button">Close</button>
         <p id="pair-message" role="status"></p>
       </form>
+      <input id="pair-file" type="file" accept=".json,application/json" hidden aria-label="Saved example">
       <div id="pair-results" hidden>
         <table>
-          <thead><tr><th>#</th><th>Name</th><th>Height above grid</th><th>If a click is 1 pixel off</th><th>X, Y from corner 1</th>
+          <thead><tr><th>#</th><th>Name</th><th>Height above grid</th><th>If a click is 1 pixel off</th><th>Measured by hand</th><th>Off by</th><th>X, Y from corner 1</th>
             <th><button id="pair-download" type="button">Download CSV</button></th></tr></thead>
           <tbody id="pair-rows-body"></tbody>
         </table>

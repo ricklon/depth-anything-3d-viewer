@@ -116,6 +116,13 @@ Height is measured from the grid. The table also shows how far the height would 
 were one pixel off; moving the camera further reduces it. Pick points that look the same from both
 sides: rounded edges and shiny surfaces do not.
 
+To check a result, type the real height under **Measured by hand**; **Off by** shows the difference.
+
+**Save example** downloads one file with both pictures, your clicks, the grid size and the focal
+length. **Open example** loads it later, with no camera or model running, and works the heights out
+again from the pictures. The file contains your photos, so look at them before sharing it. Reloading
+the page clears pictures you have not saved.
+
 Distance is measured straight out from the camera, not along a slant to the edges of the picture.
 A box's size assumes the object faces the camera, and its distance comes from the middle of the box.
 Without metric depth, readings only compare near and far within one frame.
@@ -123,8 +130,8 @@ Without metric depth, readings only compare near and far within one frame.
 ## Privacy
 
 The server only accepts connections from this computer and rejects requests from other websites.
-Frames go from your browser to the model and are not saved. **Save snapshot** downloads a picture
-through your browser. Measurements stay in the browser tab until you close it. The page loads nothing from the internet.
+Frames go from your browser to the model and are not saved. **Save snapshot** and
+**Save example** download pictures through your browser. Measurements stay in the browser tab until you close it. The page loads nothing from the internet.
 
 ## Limits
 

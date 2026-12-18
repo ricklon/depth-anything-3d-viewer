@@ -1,0 +1,50 @@
+// Two-picture examples as files: both pictures, the clicks and the grid size.
+const FORMAT = 'da3d-heights';
+
+const isPixel = (at) => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite);
+const isCount = (value) => value === null || (Number.isInteger(value) && value >= 1 && value <= 60);
+
+export function writeExample({ views, points, columns, rows, square }) {
+  return JSON.stringify({
+    format: FORMAT,
+    version: 1,
+    saved: new Date().toISOString(),
+    columns,
+    rows,
+    square, // Metres, like every other length here.
+    views: views.map(({ canvas, source, focal, clicks }) => ({
+      source, focal, clicks, picture: canvas.toDataURL('image/png'),
+    })),
+    points: points.map(({ name, pixels, actual }) => ({ name, pixels, actual: actual ?? null })),
+  });
+}
+
+async function readPicture(url) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  canvas.getContext('2d').drawImage(image, 0, 0);
+  return canvas;
+}
+
+/** Throws if the text is not a complete example. */
+export async function readExample(text) {
+  const { format, version, columns, rows, square, views, points } = JSON.parse(text);
+  const valid = format === FORMAT && version === 1 && isCount(columns) && isCount(rows)
+    && (square === null || (Number.isFinite(square) && square > 0))
+    && views.length === 2 && views.every(({ focal, clicks, picture }) => focal > 0 && Number.isFinite(focal)
+      && clicks.length <= 4 && clicks.every(isPixel) && picture.startsWith('data:image/'))
+    && points.every(({ name, pixels, actual }) => typeof name === 'string' && pixels.length === 2
+      && pixels.every(isPixel) && (actual === null || Number.isFinite(actual)));
+  if (!valid) throw new Error('Not an example');
+  const canvases = await Promise.all(views.map(({ picture }) => readPicture(picture)));
+  return {
+    columns, rows, square, points,
+    views: views.map(({ source, focal, clicks }, index) => ({
+      canvas: canvases[index], source: String(source), focal, clicks, camera: null,
+    })),
+  };
+}
