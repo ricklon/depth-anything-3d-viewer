@@ -1,7 +1,7 @@
 // Measure heights above a grid from two pictures, without using the depth model.
 import { readExample, writeExample } from './example.js';
 import { toCsv } from './measure.js';
-import { distanceBetween, guideLine, triangulate } from './triangulate.js';
+import { distanceBetween, guideLine, pointAtHeight, project, triangulate } from './triangulate.js';
 import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -43,6 +43,7 @@ export class PairHeights {
     this.views = [null, null];
     this.points = [];
     this.pending = null; // A point clicked in the first picture only.
+    this.plain = null; // The pending point, if the server found nothing to match there.
     this.spots = []; // Places the server could match in both pictures.
     this.finding = false;
     this.nextId = 1;
@@ -125,6 +126,10 @@ export class PairHeights {
       }
     }
     if (!this.#ready) return 'Count the squares inside your 4 clicks, enter them, then press Match grids.';
+    if (this.pending && this.pending === this.plain) {
+      return 'This area is plain. In picture 1, click a coloured point on the same flat, level surface to use its height here. '
+        + 'Or, if you clicked an edge, click where the dashed line crosses it in picture 2. Esc cancels.';
+    }
     if (this.pending) return 'Now click the same point in picture 2. It lies on the dashed line. Esc cancels.';
     if (this.finding) return 'Grids matched. Looking for points to measure…';
     return `Grids matched. The camera moved ${formatLength(distanceBetween(first.camera, second.camera), this.getUnit())}. `
@@ -194,11 +199,17 @@ export class PairHeights {
     await this.#match();
     if (!this.#ready || this.views[0] !== views[0] || this.views[1] !== views[1]) return;
     const lost = [];
-    for (const { name, pixels, actual } of points) {
-      const result = triangulate(views[0].camera, pixels[0], views[1].camera, pixels[1]);
-      if (result && result.mismatch <= MAX_MISMATCH) this.points.push({ id: this.nextId++, name, pixels, actual, ...result });
+    const items = points.map(({ pixels, from = null }) => {
+      const result = from === null && triangulate(views[0].camera, pixels[0], views[1].camera, pixels[1]);
+      return result && result.mismatch <= MAX_MISMATCH ? { pixels, ...result } : null;
+    });
+    points.forEach(({ pixels, from = null }, index) => {
+      if (from !== null && items[from]) items[index] = this.#level(pixels[0], items[from]);
+    });
+    points.forEach(({ name, actual }, index) => {
+      if (items[index]) this.points.push(Object.assign(items[index], { id: this.nextId++, name, actual }));
       else lost.push(name);
-    }
+    });
     this.refresh();
     if (lost.length) this.#message(`These saved points no longer match between the pictures: ${lost.join(', ')}.`, true);
   }
@@ -231,11 +242,20 @@ export class PairHeights {
 
   #add(pixels, result) {
     this.pending = null;
-    if (!this.points.some((point) => apart(point.pixels[0], pixels[0]) < 0.5)) {
+    let item = this.points.find((point) => apart(point.pixels[0], pixels[0]) < 0.5);
+    if (!item) {
       const id = this.nextId++;
-      this.points.push({ id, name: `Height ${id}`, pixels, ...result });
+      item = { id, name: `Height ${id}`, pixels, ...result };
+      this.points.push(item);
     }
     this.refresh();
+    return item;
+  }
+
+  /** Where a plain spot is, if it is level with a measured point. */
+  #level(at, from) {
+    const point = pointAtHeight(this.views[0].camera, at, from.point[2]);
+    return { pixels: [at, project(this.views[1].camera, point)], point, error: from.error, from };
   }
 
   #matchByHand(at) {
@@ -256,8 +276,10 @@ export class PairHeights {
   async #measure(at) {
     const run = {};
     this.run = run;
+    const plain = this.pending === this.plain ? this.pending : null;
     this.pending = null;
-    let spot = this.spots.filter(({ pixels }) => apart(pixels[0], at) <= SPOT_REACH)
+    const measured = this.points.filter(({ from }) => !from);
+    let spot = [...this.spots, ...measured].filter(({ pixels }) => apart(pixels[0], at) <= SPOT_REACH)
       .sort((a, b) => apart(a.pixels[0], at) - apart(b.pixels[0], at))[0];
     try {
       spot ??= (await this.#findSpots(at))[0];
@@ -267,10 +289,16 @@ export class PairHeights {
     }
     if (this.run !== run) return;
     const result = spot && triangulate(this.views[0].camera, spot.pixels[0], this.views[1].camera, spot.pixels[1]);
-    if (result) return this.#add(spot.pixels, result);
+    if (result) {
+      const item = this.#add(spot.pixels, result);
+      if (plain && !item.from) {
+        const { pixels, ...level } = this.#level(plain, item);
+        this.#add(pixels, level);
+      }
+      return;
+    }
+    this.plain = at;
     this.#matchByHand(at);
-    this.#message('Not enough detail there to find it in picture 2. Click where the dashed line crosses the same edge in picture 2, '
-      + 'or press Esc and choose a coloured point. A pen mark on tape helps on plain surfaces.');
   }
 
   async #showSpots() {
@@ -424,7 +452,12 @@ export class PairHeights {
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Delete';
-      remove.onclick = () => { this.points = this.points.filter((other) => other !== item); this.refresh(); };
+      remove.onclick = () => {
+        const sharing = this.points.filter((other) => other.from === item).length;
+        this.points = this.points.filter((other) => other !== item && other.from !== item);
+        this.refresh();
+        if (sharing) this.#message(`Deleted point ${item.id} and ${sharing} that used its height.`);
+      };
       const [x, y, height] = item.point;
       const actual = document.createElement('input');
       actual.size = 8;
@@ -439,7 +472,7 @@ export class PairHeights {
       };
       compare();
       for (const content of [
-        item.id, name, formatSigned(height, unit), `± ${formatLength(item.error, unit)}`, actual, off,
+        item.id, name, formatSigned(height, unit), item.from ? `same as point ${item.from.id}` : `± ${formatLength(item.error, unit)}`, actual, off,
         `${formatSigned(x, unit)}, ${formatSigned(y, unit)}`, remove,
       ]) row.insertCell().append(content);
       return row;
@@ -450,10 +483,10 @@ export class PairHeights {
     const unit = this.getUnit();
     const round = (value) => Number(toUnit(value, unit).toFixed(3));
     const csv = toCsv(
-      this.points.map(({ name, point: [x, y, height], error, actual }) => [
-        name, unit, round(height), round(error), round(x), round(y), actual ? round(actual) : '',
+      this.points.map(({ name, point: [x, y, height], error, actual, from }) => [
+        name, unit, round(height), round(error), round(x), round(y), actual ? round(actual) : '', from?.name ?? '',
       ]),
-      ['name', 'unit', 'height', 'height_error', 'x', 'y', 'measured_by_hand'],
+      ['name', 'unit', 'height', 'height_error', 'x', 'y', 'measured_by_hand', 'same_height_as'],
     );
     download(csv, 'text/csv', 'da3d-heights.csv');
   }

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: calibrate from a grid such as a cutting mat, measure height above a surface, and use inches or mm
 - Browser UI: measure heights above a grid from two pictures, without the depth model
 - Browser UI: find matching points in two pictures automatically, so one click measures a height
+- Browser UI: give a plain spot the height of a measured point on the same surface
 - Browser UI: save a two-picture example, reopen it later and compare with heights measured by hand
 - Point cloud visualization mode alongside mesh mode
 - `--display-mode` CLI argument to choose between 'mesh' and 'pointcloud'

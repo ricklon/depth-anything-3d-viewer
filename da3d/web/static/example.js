@@ -15,7 +15,9 @@ export function writeExample({ views, points, columns, rows, square }) {
     views: views.map(({ canvas, source, focal, clicks }) => ({
       source, focal, clicks, picture: canvas.toDataURL('image/png'),
     })),
-    points: points.map(({ name, pixels, actual }) => ({ name, pixels, actual: actual ?? null })),
+    points: points.map(({ name, pixels, actual, from }) => ({
+      name, pixels, actual: actual ?? null, from: from ? points.indexOf(from) : null, // Whose height it shares.
+    })),
   });
 }
 
@@ -37,8 +39,9 @@ export async function readExample(text) {
     && (square === null || (Number.isFinite(square) && square > 0))
     && views.length === 2 && views.every(({ focal, clicks, picture }) => focal > 0 && Number.isFinite(focal)
       && clicks.length <= 4 && clicks.every(isPixel) && picture.startsWith('data:image/'))
-    && points.every(({ name, pixels, actual }) => typeof name === 'string' && pixels.length === 2
-      && pixels.every(isPixel) && (actual === null || Number.isFinite(actual)));
+    && points.every(({ name, pixels, actual, from = null }) => typeof name === 'string' && pixels.length === 2
+      && pixels.every(isPixel) && (actual === null || Number.isFinite(actual))
+      && (from === null || (points[from] && (points[from].from ?? null) === null)));
   if (!valid) throw new Error('Not an example');
   const canvases = await Promise.all(views.map(({ picture }) => readPicture(picture)));
   return {

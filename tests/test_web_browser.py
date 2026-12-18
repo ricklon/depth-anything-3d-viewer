@@ -536,11 +536,39 @@ def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
     # The middle of a plain square cannot be matched, so it is never given a height.
     plain = shots[0][1][0] * 0.5 + shots[0][1][2] * 0.5
     page.mouse.click(*first.evaluate(place, plain.tolist()))
-    expect(message).to_contain_text("Not enough detail")
+    expect(message).to_contain_text("This area is plain")
     expect(page.locator(".pair-view .guide")).to_be_attached()
     expect(rows).to_have_count(1)
     page.keyboard.press("Escape")
     expect(message).to_contain_text("click a coloured point")
+
+    # It can take the height of a point that the user says is level with it.
+    page.mouse.click(*first.evaluate(place, plain.tolist()))
+    expect(message).to_contain_text("This area is plain")
+    page.mouse.click(*first.evaluate(place, shots[0][1][4].tolist()))
+    expect(rows).to_have_count(2)
+    heights = [row.locator("td").nth(2).inner_text() for row in rows.all()]
+    assert heights[0] == heights[1]
+    expect(rows.nth(1).locator("td").nth(3)).to_have_text("same as point 1")
+
+    with page.expect_download() as download:
+        page.click("#pair-download")
+    assert download.value.path().read_text().splitlines()[2].endswith("Height 1")
+    with page.expect_download() as download:
+        page.click("#pair-save")
+    download.value.save_as(tmp_path / "again.json")
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#pair-open")
+    page.set_input_files("#pair-file", tmp_path / "again.json")
+    expect(rows).to_have_count(2)
+    assert [row.locator("td").nth(2).inner_text() for row in rows.all()] == heights
+    expect(rows.nth(1).locator("td").nth(3)).to_have_text("same as point 1")
+    expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
+
+    rows.first.get_by_role("button", name="Delete").click()
+    expect(rows).to_have_count(0)
+    expect(message).to_contain_text("1 that used its height")
 
 
 def test_switching_source_mid_frame_keeps_working(page, monkeypatch):

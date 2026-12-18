@@ -115,8 +115,11 @@ the camera moves, and the grid turns that shift into a height.
 There is no surface to set here: the grid is 0 mm. **Set surface** belongs to the single-picture
 measurements, whose heights are only estimates.
 
-Plain surfaces have nothing to match, so the page asks for help instead of guessing. Click an edge in
-picture 1, then where the dashed line crosses the same edge in picture 2. Choose an edge that runs
+Plain surfaces have nothing to match, so the page asks for help instead of guessing. After clicking a
+plain spot, click a coloured point on the same flat, level surface: the spot takes its height and is
+listed as "same as" that point. Nothing checks that they really are level, so choose with care.
+
+You can also click an edge in picture 1, then where the dashed line crosses the same edge in picture 2. Choose an edge that runs
 across the line, not along it. Or put a pen mark on a piece of tape and take the pictures again. A
 few coloured points can still be wrong, mostly on shiny parts and outlines, so check a height with a
 second point. Shift-click in picture 1 to match any point by hand.

@@ -49,13 +49,16 @@ export function triangulate(first, a, second, b) {
   return { point, mismatch: miss(first, a) + miss(second, b), error: Math.sqrt(variance) };
 }
 
+/** The point a view sees at a pixel, if it is at this height. */
+export function pointAtHeight(view, pixel, height) {
+  const direction = ray(view, pixel);
+  return along(view.position, direction, (height - view.position[2]) / direction[2]);
+}
+
 /** Where the second view could see a point clicked in the first, from low to high. */
 export function guideLine(first, a, second, low = -0.05, high = 0.6) {
-  const direction = ray(first, a);
   const top = Math.min(high, first.position[2] * 0.8, second.position[2] * 0.8);
-  return [low, top].map((height) => project(
-    second, along(first.position, direction, (height - first.position[2]) / direction[2]),
-  ));
+  return [low, top].map((height) => project(second, pointAtHeight(first, a, height)));
 }
 
 export const distanceBetween = (first, second) => Math.hypot(
