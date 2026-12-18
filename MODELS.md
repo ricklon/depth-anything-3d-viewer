@@ -64,7 +64,7 @@ uv run da3d video input.mp4 --encoder vitl
 
 ```bash
 cd checkpoints
-curl -L -O https://huggingface.co/depth-anything/Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth
+curl -L -O https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth
 ```
 
 **Usage:**
@@ -121,7 +121,7 @@ curl -L -O https://huggingface.co/depth-anything/Video-Depth-Anything-Large/reso
 
 # Optional: Metric Small model
 echo "4/4: Downloading Metric Small model (120 MB)..."
-curl -L -O https://huggingface.co/depth-anything/Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth
+curl -L -O https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth
 
 echo "✅ Download complete!"
 ls -lh

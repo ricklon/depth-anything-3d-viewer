@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 from pathlib import Path
-import matplotlib.cm as cm
+from matplotlib import colormaps
 
 class VisualValidator:
     """Generates visual artifacts for agent inspection."""
@@ -39,7 +39,7 @@ class VisualValidator:
             depth_norm = np.zeros_like(depth, dtype=np.uint8)
             
         # Colorize depth
-        colormap = cm.get_cmap("inferno")
+        colormap = colormaps["inferno"]
         depth_vis = (colormap(depth_norm / 255.0)[:, :, :3] * 255).astype(np.uint8)
         depth_vis = cv2.resize(depth_vis, (w, h))
         

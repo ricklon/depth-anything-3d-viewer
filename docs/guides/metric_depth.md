@@ -111,9 +111,9 @@ Metric depth requires **metric-trained models**:
 ```bash
 # Download metric depth models
 cd checkpoints
-wget https://huggingface.co/depth-anything/Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth
-wget https://huggingface.co/depth-anything/Video-Depth-Anything-Base/resolve/main/metric_video_depth_anything_vitb.pth
-wget https://huggingface.co/depth-anything/Video-Depth-Anything-Large/resolve/main/metric_video_depth_anything_vitl.pth
+wget https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth
+wget https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Base/resolve/main/metric_video_depth_anything_vitb.pth
+wget https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Large/resolve/main/metric_video_depth_anything_vitl.pth
 ```
 
 The CLI automatically selects the correct checkpoint when `--metric` is used.

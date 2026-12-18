@@ -23,6 +23,12 @@ MODEL_REPOSITORIES = {
 }
 
 
+# DA3METRIC predicts depth for a canonical camera with this focal length. Its
+# output becomes metres after multiplying by focal / CANONICAL_FOCAL, with the
+# focal length measured in pixels of the image the network actually processed.
+CANONICAL_FOCAL = 300.0
+
+
 class DA3Estimator(BaseEstimator):
     """Depth Anything 3 adapter using its supported pretrained inference API."""
 
@@ -30,6 +36,9 @@ class DA3Estimator(BaseEstimator):
         super().__init__(device)
         self.model = None
         self.metric = False
+        self.canonical_depth = False
+        self.focal_length_x = None
+        self.focal_length_y = None
         self.process_res = 504
         self.last_prediction = None
 
@@ -48,7 +57,23 @@ class DA3Estimator(BaseEstimator):
         if not model_repository:
             raise ValueError(f"Unsupported DA3 model: {encoder}")
 
-        self.metric = bool(model_config.get('metric', False) or encoder.startswith('da3metric'))
+        # Whether output is metric is a property of the model, not a user choice.
+        model_name = model_repository.rsplit('/', 1)[-1].lower()
+        self.canonical_depth = model_name.startswith('da3metric')
+        self.metric = self.canonical_depth or model_name.startswith('da3nested')
+        if model_config.get('metric', False) and not self.metric:
+            raise ValueError(
+                f"{model_repository} predicts relative depth, not metric depth. "
+                "Use --encoder da3metric-large, or drop --metric."
+            )
+
+        self.focal_length_x = model_config.get('focal_length_x')
+        self.focal_length_y = model_config.get('focal_length_y')
+        if self.canonical_depth and not (self.focal_length_x and self.focal_length_y):
+            raise ValueError(
+                f"{model_repository} needs focal_length_x and focal_length_y (pixels) "
+                "to produce metric depth."
+            )
         self.process_res = model_config.get('input_size', 504)
         self.model = DepthAnything3.from_pretrained(model_repository)
         self.model = self.model.to(self.device).eval()
@@ -72,6 +97,17 @@ class DA3Estimator(BaseEstimator):
             else None
         )
 
+        # Network output is usually smaller than the source image.
+        processed_height, processed_width = depth.shape
+        to_source_x = width / processed_width
+        to_source_y = height / processed_height
+
+        if self.canonical_depth:
+            focal = (
+                self.focal_length_x / to_source_x + self.focal_length_y / to_source_y
+            ) / 2
+            depth = depth * (focal / CANONICAL_FOCAL)
+
         if depth.shape != (height, width):
             depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_LINEAR)
         if confidence is not None and confidence.shape != (height, width):
@@ -85,6 +121,10 @@ class DA3Estimator(BaseEstimator):
             getattr(self.last_prediction, 'intrinsics', None),
             'intrinsics',
         )
+        if intrinsics is not None:
+            intrinsics = intrinsics.copy()
+            intrinsics[0] *= to_source_x
+            intrinsics[1] *= to_source_y
         extrinsics = self._first_matrix(
             getattr(self.last_prediction, 'extrinsics', None),
             'extrinsics',

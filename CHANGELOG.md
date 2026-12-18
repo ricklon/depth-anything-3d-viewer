@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Proportional Z-depth scaling that matches X/Y coordinate space
 - Better default depth scaling (0.5 instead of 100.0) with new scaling system
 
+### Fixed
+- DA3METRIC depth is now scaled by focal length, so values are in metres
+- `--metric` with a relative DA3 model is an error instead of mislabelled output
+- Bootstrap verifies the checkpoint checksum and pins the Video-Depth-Anything commit
+- Declared `tqdm`, `pyyaml` and `imageio[ffmpeg]`, missing from installs without DA3
+- Metric checkpoint download links
+
 ### Changed
 - Upgraded to PyTorch 2.13, NumPy 2 and Open3D 0.20 (clears all known dependency advisories)
 - Removed the `xformers` extra; DA3 installs require `uv`, which applies the dependency overrides

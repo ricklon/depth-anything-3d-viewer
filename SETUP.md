@@ -119,7 +119,7 @@ For metric depth (actual distance values):
 
 ```bash
 cd checkpoints
-wget https://huggingface.co/depth-anything/Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth
+wget https://huggingface.co/depth-anything/Metric-Video-Depth-Anything-Small/resolve/main/metric_video_depth_anything_vits.pth
 ```
 
 ## Optional Dependencies

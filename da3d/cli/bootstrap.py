@@ -4,16 +4,21 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import subprocess
 from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_VDA_REPO = "https://github.com/DepthAnything/Video-Depth-Anything"
+# Reviewed upstream commit. Bump deliberately: this code is imported and executed.
+DEFAULT_VDA_REF = "4f5ae23172ba60fd7bc11ef671cca678842c7072"
 DEFAULT_CHECKPOINT_URL = (
     "https://huggingface.co/depth-anything/Video-Depth-Anything-Small/resolve/main/"
     "video_depth_anything_vits.pth"
 )
+DEFAULT_CHECKPOINT_SHA256 = "13379300b739e659f076a59d52e9801bd8d38c541a7e71f73bbca4dcfb013609"
 
 
 def run_command(command: list[str], dry_run: bool = False) -> None:
@@ -32,7 +37,17 @@ def ensure_uv_environment(python_version: str, install_screen: bool, dry_run: bo
     run_command(command, dry_run=dry_run)
 
 
-def ensure_vda_source(vendor_dir: Path, repo_url: str, dry_run: bool) -> None:
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_vda_source(
+    vendor_dir: Path, repo_url: str, ref: str | None, dry_run: bool
+) -> None:
     """Clone the unpackaged Video-Depth-Anything source if it is missing."""
     package_dir = vendor_dir / "video_depth_anything"
     if package_dir.exists():
@@ -46,13 +61,19 @@ def ensure_vda_source(vendor_dir: Path, repo_url: str, dry_run: bool) -> None:
         )
 
     vendor_dir.parent.mkdir(parents=True, exist_ok=True)
-    run_command(["git", "clone", repo_url, str(vendor_dir)], dry_run=dry_run)
+    if not ref:
+        run_command(["git", "clone", repo_url, str(vendor_dir)], dry_run=dry_run)
+        return
+    # Delay the checkout so a failed pin never leaves unpinned code in place.
+    run_command(["git", "clone", "--no-checkout", repo_url, str(vendor_dir)], dry_run=dry_run)
+    run_command(["git", "-C", str(vendor_dir), "checkout", "--detach", ref], dry_run=dry_run)
 
 
 def ensure_checkpoint(
     checkpoints_dir: Path,
     checkpoint_name: str,
     checkpoint_url: str,
+    expected_sha256: str | None,
     force: bool,
     dry_run: bool,
 ) -> None:
@@ -64,10 +85,25 @@ def ensure_checkpoint(
         return
 
     checkpoints_dir.mkdir(parents=True, exist_ok=True)
-    run_command(
-        ["curl", "-L", "-o", str(checkpoint_path), checkpoint_url],
-        dry_run=dry_run,
-    )
+    # Download beside the target and only move it into place once it is verified.
+    partial_path = checkpoint_path.with_name(checkpoint_path.name + ".part")
+    try:
+        run_command(
+            ["curl", "--fail", "-L", "-o", str(partial_path), checkpoint_url],
+            dry_run=dry_run,
+        )
+        if dry_run:
+            return
+        if expected_sha256:
+            actual = sha256_of(partial_path)
+            if actual != expected_sha256.lower():
+                raise SystemExit(
+                    f"Checksum mismatch for {checkpoint_url}\n"
+                    f"  expected {expected_sha256}\n  got      {actual}"
+                )
+        os.replace(partial_path, checkpoint_path)
+    finally:
+        partial_path.unlink(missing_ok=True)
 
 
 def run_status(python_version: str, dry_run: bool) -> None:
@@ -97,6 +133,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Video-Depth-Anything git repository URL.",
     )
     parser.add_argument(
+        "--vda-ref",
+        help="Commit or tag to check out. Defaults to a reviewed commit for the default repo.",
+    )
+    parser.add_argument(
         "--checkpoints-dir",
         type=Path,
         default=Path("checkpoints"),
@@ -111,6 +151,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--checkpoint-url",
         default=DEFAULT_CHECKPOINT_URL,
         help="Checkpoint download URL.",
+    )
+    parser.add_argument(
+        "--checkpoint-sha256",
+        help="Expected checkpoint SHA-256. Known automatically for the default URL.",
     )
     parser.add_argument(
         "--no-screen-extra",
@@ -162,9 +206,13 @@ def main(argv: list[str] | None = None) -> None:
     if not vendor_dir.is_absolute():
         vendor_dir = PROJECT_ROOT / vendor_dir
     if not args.skip_vda:
+        vda_ref = args.vda_ref
+        if vda_ref is None and args.vda_repo == DEFAULT_VDA_REPO:
+            vda_ref = DEFAULT_VDA_REF
         ensure_vda_source(
             vendor_dir=vendor_dir,
             repo_url=args.vda_repo,
+            ref=vda_ref,
             dry_run=args.dry_run,
         )
 
@@ -172,10 +220,14 @@ def main(argv: list[str] | None = None) -> None:
     if not checkpoints_dir.is_absolute():
         checkpoints_dir = PROJECT_ROOT / checkpoints_dir
     if not args.skip_checkpoint:
+        checkpoint_sha256 = args.checkpoint_sha256
+        if checkpoint_sha256 is None and args.checkpoint_url == DEFAULT_CHECKPOINT_URL:
+            checkpoint_sha256 = DEFAULT_CHECKPOINT_SHA256
         ensure_checkpoint(
             checkpoints_dir=checkpoints_dir,
             checkpoint_name=args.checkpoint_name,
             checkpoint_url=args.checkpoint_url,
+            expected_sha256=checkpoint_sha256,
             force=args.force_checkpoint,
             dry_run=args.dry_run,
         )

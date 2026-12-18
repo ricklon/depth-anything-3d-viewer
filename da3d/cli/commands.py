@@ -72,9 +72,14 @@ def get_estimator(args, streaming=False):
             'encoder': args.encoder,
             'metric': args.metric,
             'input_size': args.input_size,
+            'focal_length_x': getattr(args, 'focal_length_x', DEFAULT_FOCAL_LENGTH_X),
+            'focal_length_y': getattr(args, 'focal_length_y', DEFAULT_FOCAL_LENGTH_Y),
         }
         estimator = DA3Estimator(device=device)
-        estimator.load_model(config)
+        try:
+            estimator.load_model(config)
+        except ValueError as error:
+            sys.exit(f"Error: {error}")
         return estimator
     else:
         # VDA
@@ -375,8 +380,8 @@ def webcam_command(args):
             depth_norm = ((depth - depth_min) / (depth_max - depth_min) * 255).astype(np.uint8)
 
         if not args.grayscale:
-            import matplotlib.cm as cm
-            colormap = cm.get_cmap("inferno")
+            from matplotlib import colormaps
+            colormap = colormaps["inferno"]
             # Apply colormap to normalized depth
             depth_colored = colormap(depth_norm / 255.0)
             depth_vis = (depth_colored[:, :, :3] * 255).astype(np.uint8)
@@ -607,8 +612,8 @@ def screen_command(args):
             depth_norm = ((depth - depth_min) / (depth_max - depth_min) * 255).astype(np.uint8)
 
         if not args.grayscale:
-            import matplotlib.cm as cm
-            colormap = cm.get_cmap("inferno")
+            from matplotlib import colormaps
+            colormap = colormaps["inferno"]
             # Apply colormap to normalized depth
             depth_colored = colormap(depth_norm / 255.0)
             depth_vis = (depth_colored[:, :, :3] * 255).astype(np.uint8)
@@ -893,8 +898,8 @@ def screen3d_command(args):
 
         # Create depth map visualization
         depth_norm_vis = ((depth - depth.min()) / (depth.max() - depth.min() + 1e-8) * 255).astype(np.uint8)
-        import matplotlib.cm as cm
-        colormap = cm.get_cmap("inferno")
+        from matplotlib import colormaps
+        colormap = colormaps["inferno"]
         depth_colored = (colormap(depth_norm_vis / 255.0)[:, :, :3] * 255).astype(np.uint8)
         depth_vis_bgr = cv2.cvtColor(depth_colored, cv2.COLOR_RGB2BGR)
 
@@ -1028,8 +1033,8 @@ def screen3d_command(args):
 
             # Save depth as colormap
             depth_norm = ((depth - depth.min()) / (depth.max() - depth.min() + 1e-8) * 255).astype(np.uint8)
-            import matplotlib.cm as cm
-            colormap = cm.get_cmap("inferno")
+            from matplotlib import colormaps
+            colormap = colormaps["inferno"]
             depth_colored = (colormap(depth_norm / 255.0)[:, :, :3] * 255).astype(np.uint8)
             cv2.imwrite(str(depth_path), cv2.cvtColor(depth_colored, cv2.COLOR_RGB2BGR))
             print(f"  Saved 3D frame to {frame_path}")

@@ -23,13 +23,16 @@ from pathlib import Path
 
 from da3d.viewing.mesh import DepthMeshViewer
 
-# Add Video-Depth-Anything to path (same logic as da3d/cli/main.py)
-parent_dir = Path(__file__).parent.parent
-video_depth_sibling = parent_dir / 'Video-Depth-Anything'
-if (video_depth_sibling / 'video_depth_anything').exists():
-    sys.path.insert(0, str(video_depth_sibling))
-elif (parent_dir / 'video_depth_anything').exists():
-    sys.path.insert(0, str(parent_dir))
+# Add Video-Depth-Anything to path (same candidates as da3d/cli/main.py)
+parent_dir = Path(__file__).resolve().parent.parent
+for candidate in (
+    parent_dir / 'vendor' / 'Video-Depth-Anything',
+    parent_dir.parent / 'Video-Depth-Anything',
+    parent_dir.parent,
+):
+    if (candidate / 'video_depth_anything').exists():
+        sys.path.insert(0, str(candidate))
+        break
 
 # Add project root to sys.path to ensure da3d can be imported
 if str(parent_dir) not in sys.path:
@@ -39,15 +42,10 @@ if str(parent_dir) not in sys.path:
 try:
     from video_depth_anything.video_depth_stream import VideoDepthAnything as VideoDepthAnythingStream
 except ImportError as e:
-    print("=" * 70)
-    print("ERROR: Could not import Video-Depth-Anything")
-    print("=" * 70)
-    print(f"\nDetails: {e}\n")
-    print("Please ensure Video-Depth-Anything is cloned as a sibling directory:")
-    print("  cd ..")
-    print("  git clone https://github.com/DepthAnything/Video-Depth-Anything")
-    print("=" * 70)
-    sys.exit(1)
+    message = f"Video-Depth-Anything is unavailable ({e}); run `da3d bootstrap`"
+    if __name__ == '__main__':
+        sys.exit(message)
+    pytest.skip(message, allow_module_level=True)
 
 MODEL_CONFIGS = {
     'vits': {'encoder': 'vits', 'features': 64, 'out_channels': [48, 96, 192, 384]},
@@ -140,7 +138,7 @@ def generate_depth(frame_rgb, encoder='vits', use_metric=False, checkpoints_dir=
 
     print(f"  Loading model: {checkpoint_path}")
     model = VideoDepthAnythingStream(**MODEL_CONFIGS[encoder])
-    model.load_state_dict(torch.load(str(checkpoint_path), map_location='cpu'), strict=True)
+    model.load_state_dict(torch.load(str(checkpoint_path), map_location='cpu', weights_only=True), strict=True)
     model = model.to(DEVICE).eval()
 
     # Generate depth
@@ -253,7 +251,7 @@ def analyze_3d_mapping(depth, frame_rgb):
     print(f"    Y centered range: [{y_centered.min():.1f}, {y_centered.max():.1f}]")
 
 
-def test_3d_variations(frame_rgb, depth, output_dir='./test_outputs', no_interactive=False):
+def run_3d_variations(frame_rgb, depth, output_dir='./test_outputs', no_interactive=False):
     """Test different 3D visualization variations and show them sequentially."""
     print(f"\n{'='*60}")
     print("STEP 4: Testing 3D visualization variations")
@@ -374,6 +372,7 @@ def test_3d_variations(frame_rgb, depth, output_dir='./test_outputs', no_interac
         },
     ]
 
+    failures = []
     print(f"\n  Will test {len(variations)} variations")
     print("  Close each 3D viewer window to proceed to the next variation")
     print("  Press 'q' or ESC in the 3D viewer to close it\n")
@@ -383,8 +382,8 @@ def test_3d_variations(frame_rgb, depth, output_dir='./test_outputs', no_interac
 
     # Save depth as colored visualization
     depth_norm = ((depth - depth.min()) / (depth.max() - depth.min() + 1e-8) * 255).astype(np.uint8)
-    import matplotlib.cm as cm
-    colormap = cm.get_cmap("inferno")
+    from matplotlib import colormaps
+    colormap = colormaps["inferno"]
     depth_colored = (colormap(depth_norm / 255.0)[:, :, :3] * 255).astype(np.uint8)
     cv2.imwrite(str(Path(output_dir) / 'depth_colormap.png'), cv2.cvtColor(depth_colored, cv2.COLOR_RGB2BGR))
 
@@ -443,12 +442,26 @@ def test_3d_variations(frame_rgb, depth, output_dir='./test_outputs', no_interac
 
         except Exception as e:
             print(f"    [ERROR] {e}")
+            failures.append(var['name'])
             import traceback
             traceback.print_exc()
 
     print(f"\n{'='*60}")
     print("Testing complete!")
     print(f"{'='*60}")
+    return failures
+
+
+def test_3d_variations(tmp_path):
+    """Build every variation from one live frame, without opening windows."""
+    frame_rgb = capture_webcam_frame()
+    if frame_rgb is None:
+        pytest.skip("No working camera")
+    depth = generate_depth(frame_rgb, checkpoints_dir=parent_dir / 'checkpoints')
+    if depth is None:
+        pytest.skip("Video-Depth-Anything checkpoint is unavailable")
+
+    assert run_3d_variations(frame_rgb, depth, output_dir=tmp_path, no_interactive=True) == []
 
 
 def main():
@@ -499,7 +512,7 @@ def main():
     analyze_3d_mapping(depth, frame_rgb)
 
     # Step 4: Test 3D variations
-    test_3d_variations(frame_rgb, depth, output_dir=OUTPUT_DIR, no_interactive=args.no_interactive)
+    run_3d_variations(frame_rgb, depth, output_dir=OUTPUT_DIR, no_interactive=args.no_interactive)
 
     print("\n" + "="*60)
     print(" TEST COMPLETE")

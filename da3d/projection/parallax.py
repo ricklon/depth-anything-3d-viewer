@@ -230,8 +230,8 @@ class DepthProjector:
             displacement_vis = cv2.cvtColor(displacement_vis, cv2.COLOR_GRAY2BGR)
         else:
             # Create colormap visualization (hot colors = more displacement)
-            import matplotlib.cm as cm
-            colormap = cm.get_cmap("jet")
+            from matplotlib import colormaps
+            colormap = colormaps["jet"]
             displacement_vis = (colormap(disp_norm)[:, :, :3] * 255).astype(np.uint8)
 
         # Optionally overlay displacement vectors

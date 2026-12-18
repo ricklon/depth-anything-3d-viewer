@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 9 * * 1" # Weekly, so new advisories surface without a push.
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install Open3D system libraries
+        run: sudo apt-get update && sudo apt-get install -y libgl1 libegl1 libgomp1 libx11-6
+      - name: Fetch pinned Video-Depth-Anything source
+        run: uv run --locked --python 3.12 da3d bootstrap --skip-checkpoint --skip-status
+      - name: Install test dependencies
+        run: uv sync --locked --python 3.12 --extra dev --extra screen
+      - name: Lint for real errors
+        run: uv run --no-sync ruff check --select E9,F63,F7,F82 da3d tests tools
+      - run: uv run --no-sync pytest
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Audit locked dependencies
+        run: |
+          uv export --locked --all-extras --all-groups --no-hashes --no-emit-project \
+            | grep -v '@ git' > requirements-audit.txt
+          uvx pip-audit -r requirements-audit.txt --no-deps --disable-pip
