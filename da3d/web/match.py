@@ -1,0 +1,212 @@
+"""Find the same spots in two pictures of a grid, and their heights above it."""
+
+from dataclasses import dataclass, replace
+
+import cv2
+import numpy as np
+
+WINDOW = 15  # Pixels across the patch that is compared.
+STEP_PIXELS = 0.5  # How far a spot moves in the second picture between trial heights.
+LOWEST = -0.01  # Metres. A little below the grid, so that zero is not at the end of the range.
+HIGHEST = 0.7  # Times the height of the lower camera.
+MAX_STEPS = 1500
+MIN_SCORE = 0.85
+MIN_LEAD = 0.15  # How much better the best height must match than any other.
+RIVAL_PIXELS = 4.0  # Matches closer than this to the best one are the same match.
+MAX_SPREAD_PIXELS = 2.5  # A longer run of good heights means a line or a plain area.
+MIN_CONTRAST = 4.0  # Grey levels; less is camera noise.
+MAX_SPOTS = 1500
+MAX_SEARCH_SIDE = 720  # Pixels. Searching whole pictures larger than this is slow.
+SPOT_SPACING = 5
+RETURN_PIXELS = 2.0  # How far matching back may land from where it started.
+REACH = 6  # Pixels from a click to search for a better spot.
+
+
+@dataclass(frozen=True)
+class View:
+    """A camera in the grid's axes: metres, with z as height above the grid."""
+
+    focal: float
+    middle: np.ndarray
+    position: np.ndarray
+    rotation: np.ndarray  # Camera directions to grid directions.
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "View":
+        """Raise ValueError unless data describes a camera above the grid."""
+        try:
+            view = cls(
+                float(data["focal"]),
+                np.array(data["middle"], float).reshape(2),
+                np.array(data["position"], float).reshape(3),
+                np.array(data["rotation"], float).reshape(3, 3),
+            )
+        except (KeyError, TypeError) as error:
+            raise ValueError("Not a camera") from error
+        values = np.r_[view.focal, view.middle, view.position, view.rotation.ravel()]
+        if not np.isfinite(values).all() or np.abs(values).max() > 1e5:
+            raise ValueError("Not a camera")
+        if not 50 <= view.focal <= 10000 or not 0.01 <= view.position[2] <= 100:
+            raise ValueError("The camera must be above the grid")
+        if not np.allclose(view.rotation @ view.rotation.T, np.eye(3), atol=1e-3):
+            raise ValueError("Not a rotation")
+        return view
+
+    def scaled(self, scale: float) -> "View":
+        # Pixel centres are whole numbers, so the picture starts at -0.5.
+        return replace(
+            self, focal=self.focal * scale, middle=(self.middle + 0.5) * scale - 0.5
+        )
+
+    def plane(self, height: float) -> np.ndarray:
+        """Homography from grid x, y at a height to pixels."""
+        camera = np.array(
+            [[self.focal, 0, self.middle[0]], [0, self.focal, self.middle[1]], [0, 0, 1]]
+        )
+        shift = np.array([[1, 0, -self.position[0]], [0, 1, -self.position[1]], [0, 0, 0]])
+        shift[2, 2] = height - self.position[2]
+        return camera @ self.rotation.T @ shift
+
+
+def _between(first: View, second: View, height: float) -> np.ndarray:
+    return second.plane(height) @ np.linalg.inv(first.plane(height))
+
+
+def _move(points: np.ndarray, homography: np.ndarray) -> np.ndarray:
+    return cv2.perspectiveTransform(points[None].astype(float), homography)[0]
+
+
+def _trial_heights(first: View, second: View) -> np.ndarray:
+    """Heights that move a spot in the second picture by about STEP_PIXELS each time."""
+    low, high = LOWEST, HIGHEST * min(first.position[2], second.position[2])
+    camera = first.position[2]
+    ends = 1 / (camera - low), 1 / (camera - high)
+    baseline = np.linalg.norm(first.position - second.position)
+    steps = int(np.ceil(second.focal * baseline * (ends[1] - ends[0]) / STEP_PIXELS)) + 1
+    return camera - 1 / np.linspace(*ends, int(np.clip(steps, 8, MAX_STEPS)))
+
+
+def _scores(pictures, views, heights, points) -> tuple[np.ndarray, np.ndarray]:
+    """How well each point matches at each height, from -1 to 1, and each point's contrast."""
+    # Only the part of the first picture around the points is needed.
+    half = WINDOW // 2 + 1
+    left, top = np.maximum(np.floor(points.min(axis=0)).astype(int) - half, 0)
+    right, bottom = np.ceil(points.max(axis=0)).astype(int) + half + 1
+    first = pictures[0][top:bottom, left:right].astype(np.float32)
+    size = first.shape[::-1]
+    back = np.array([[1, 0, left], [0, 1, top], [0, 0, 1]], float)
+    at = (points - [left, top]).astype(np.float32)
+
+    def blur(image):
+        return cv2.boxFilter(image, cv2.CV_32F, (WINDOW, WINDOW), borderType=cv2.BORDER_REFLECT)
+
+    def sample(image):
+        return cv2.remap(image, at[:, :1], at[:, 1:], cv2.INTER_LINEAR)[:, 0]
+
+    mean = blur(first)
+    variance = blur(first * first) - mean**2
+    scores = np.full((len(heights), len(points)), -1, np.float32)
+    limits = np.array(pictures[1].shape[::-1]) - 1 - half
+    second = pictures[1].astype(np.float32)
+    for index, trial in enumerate(heights):
+        homography = _between(*views, trial)
+        seen = _move(points, homography)
+        inside = ((seen >= half) & (seen <= limits)).all(axis=1)
+        if not inside.any():
+            continue
+        flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+        warped = cv2.warpPerspective(second, homography @ back, size, flags=flags)
+        other = blur(warped)
+        spread = np.maximum(blur(warped * warped) - other**2, 1.0)
+        shared = blur(first * warped) - mean * other
+        score = sample(shared / np.sqrt(np.maximum(variance, 1.0) * spread))
+        scores[index, inside] = score[inside]
+    return scores, np.sqrt(np.maximum(sample(variance), 0))
+
+
+def _measure(pictures, views, points) -> list[dict | None]:
+    """The height and matching pixel of each point, or None where there is no clear match."""
+    heights = _trial_heights(*views)
+    scores, contrast = _scores(pictures, views, heights, points)
+    results = []
+    for index, point in enumerate(points):
+        column = scores[:, index]
+        best = int(np.argmax(column))
+        score = float(column[best])
+        results.append(None)
+        if score < MIN_SCORE or contrast[index] < MIN_CONTRAST or not 0 < best < len(column) - 1:
+            continue
+        near = np.abs(np.arange(len(column)) - best) * STEP_PIXELS <= RIVAL_PIXELS
+        if column[~near].max(initial=-1) > score - MIN_LEAD:
+            continue
+        good = np.flatnonzero(near & (column > score - 0.03))
+        if np.ptp(good) * STEP_PIXELS > MAX_SPREAD_PIXELS:
+            continue
+        before, after = column[best - 1], column[best + 1]
+        bend = before - 2 * score + after
+        offset = 0.5 * (before - after) / bend if bend < 0 and min(before, after) > -1 else 0.0
+        height = float(np.interp(best + offset, np.arange(len(heights)), heights))
+        seen = _move(point[None], _between(*views, height))[0]
+        results[-1] = {
+            "pixels": [point.round(2).tolist(), seen.round(2).tolist()],
+            "height": height,
+            "score": round(score, 3),
+        }
+    return results
+
+
+def _detail(gray: np.ndarray, quality: float, mask: np.ndarray | None = None) -> np.ndarray:
+    found = cv2.goodFeaturesToTrack(gray, MAX_SPOTS, quality, SPOT_SPACING, mask=mask)
+    return np.empty((0, 2)) if found is None else found[:, 0].astype(float)
+
+
+def find_spots(pictures: list[np.ndarray], views: list[View], near=None) -> list[dict]:
+    """Match spots between two pictures (BGR).
+
+    Without near, return every spot that can be measured. With near, a pixel in the first
+    picture, return the spot there or the closest one with enough detail, or nothing.
+    """
+    if near is None:
+        scales = [min(1.0, MAX_SEARCH_SIDE / max(p.shape[:2])) for p in pictures]
+        if min(scales) < 1:
+            small = [
+                cv2.resize(p, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                for p, scale in zip(pictures, scales)
+            ]
+            spots = find_spots(small, [v.scaled(scale) for v, scale in zip(views, scales)])
+            for spot in spots:
+                spot["pixels"] = [
+                    [round((value + 0.5) / scale - 0.5, 2) for value in pixel]
+                    for pixel, scale in zip(spot["pixels"], scales)
+                ]
+            return spots
+    grays = [cv2.GaussianBlur(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY), (3, 3), 0) for p in pictures]
+    height, width = grays[0].shape
+    if near is None:
+        points = _detail(grays[0], 0.004)
+    else:
+        near = np.array(near, float)
+        x, y = near.round().astype(int)
+        mask = np.zeros_like(grays[0])
+        cv2.circle(mask, (int(x), int(y)), REACH, 255, -1)
+        around = _detail(grays[0], 0.05, mask)
+        around = around[np.argsort(np.linalg.norm(around - near, axis=1))]
+        points = np.vstack([near, around])
+    edge = WINDOW // 2
+    inside = (points >= edge) & (points <= [width - 1 - edge, height - 1 - edge])
+    points = points[inside.all(axis=1)]
+    if not len(points):
+        return []
+    spots = [spot for spot in _measure(grays, views, points) if spot]
+    if not spots:
+        return []
+    # A wrong match rarely leads back to where it started.
+    there = np.array([spot["pixels"][1] for spot in spots])
+    back = _measure(grays[::-1], views[::-1], there)
+    spots = [
+        spot
+        for spot, other in zip(spots, back)
+        if other
+        and np.linalg.norm(np.subtract(other["pixels"][1], spot["pixels"][0])) < RETURN_PIXELS
+    ]
+    return spots if near is None else spots[:1]

@@ -26,13 +26,15 @@ class FakeEstimator:
 
 
 def grid_picture(
-    focal=450.0, tilt=15.0, distance=0.3, size=(480, 360), square=0.0254, move=(0, 0), marks=()
+    focal=450.0, tilt=15.0, distance=0.3, size=(480, 360), square=0.0254, move=(0, 0), marks=(),
+    tops=(),
 ):
     """Draw a mat of squares seen by a known camera. Returns the picture and the pixel
     corners of a block 5 squares across and 3 down.
 
     move slides the camera, in metres. marks are points (x, y, height) in metres from the
-    block's first corner; their pixels are added to the returned corners.
+    block's first corner; their pixels are added to the returned corners. tops are
+    speckled squares (x, y, side, height) whose edges line up with the grid.
     """
     width, height = size
     count, pixels = 24, 40
@@ -46,6 +48,13 @@ def grid_picture(
     pose = np.c_[rotation[:, :2], np.array([*move, distance]) - rotation @ middle]
     homography = camera @ pose @ np.diag([square / pixels, square / pixels, 1])
     picture = cv2.warpPerspective(mat, homography, size, flags=cv2.INTER_AREA, borderValue=215)
+    for index, (x, y, side, height_above) in enumerate(tops):
+        speckle = np.random.default_rng(index + 1).integers(30, 230, (16, 16), np.uint8)
+        speckle = cv2.resize(speckle, (320, 320), interpolation=cv2.INTER_CUBIC)
+        start = rotation @ [10 * square + x, 10 * square + y, -height_above] + pose[:, 2]
+        patch = camera @ np.c_[rotation[:, :2], start] @ np.diag([side / 320, side / 320, 1])
+        inside = cv2.warpPerspective(np.full_like(speckle, 255), patch, size) > 127
+        picture = np.where(inside, cv2.warpPerspective(speckle, patch, size), picture)
     noise = np.random.default_rng(0).normal(0, 3, picture.shape)
     picture = np.clip(cv2.GaussianBlur(picture, (3, 3), 0) + noise, 0, 255).astype(np.uint8)
     block = np.array([[10, 10], [15, 10], [15, 13], [10, 13]], float) * pixels

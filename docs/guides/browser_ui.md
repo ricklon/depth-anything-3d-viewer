@@ -109,8 +109,17 @@ the camera moves, and the grid turns that shift into a height.
    both; the others can be in any order. Every corner must be on bare grid, not on an object. Avoid
    a block with equal sides, because starting at the wrong corner cannot be detected.
 5. Enter the block's size and press **Match grids**.
-6. Click a sharp corner or mark in picture 1, then the same one in picture 2. It lies on the dashed
-   line. The magnifier helps you click exactly.
+6. Coloured points appear where the page found the same spot in both pictures: blue is on the grid,
+   red is the highest. In picture 1, click one, or any other corner or mark, to add its height.
+
+There is no surface to set here: the grid is 0 mm. **Set surface** belongs to the single-picture
+measurements, whose heights are only estimates.
+
+Plain surfaces have nothing to match, so the page asks for help instead of guessing. Click an edge in
+picture 1, then where the dashed line crosses the same edge in picture 2. Choose an edge that runs
+across the line, not along it. Or put a pen mark on a piece of tape and take the pictures again. A
+few coloured points can still be wrong, mostly on shiny parts and outlines, so check a height with a
+second point. Shift-click in picture 1 to match any point by hand.
 
 Height is measured from the grid. The table also shows how far the height would move if a click
 were one pixel off; moving the camera further reduces it. Pick points that look the same from both

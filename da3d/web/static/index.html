@@ -94,6 +94,7 @@
       </div>
       <form id="pair-form" class="panel-form" autocomplete="off">
         <h2 id="pair-title">Heights from 2 pictures</h2>
+        <ol id="pair-steps"><li>Take 2 pictures</li><li>Match the grid (it becomes 0 mm)</li><li>Click points to measure</li></ol>
         <label>Squares across <input id="pair-columns" type="number" min="1" max="60" required></label>
         <label>Squares down <input id="pair-rows" type="number" min="1" max="60" required></label>
         <label>Size of one square <input id="pair-square" type="text" size="8"></label>
@@ -103,6 +104,8 @@
         <button id="pair-load" type="button">Open example</button>
         <button id="pair-close" type="button">Close</button>
         <p id="pair-message" role="status"></p>
+        <div id="pair-legend" hidden>0 mm <span class="scale"></span> <span id="pair-highest"></span> <span id="pair-under"></span>
+          <span>Shift-click to match a point by hand.</span></div>
       </form>
       <input id="pair-file" type="file" accept=".json,application/json" hidden aria-label="Saved example">
       <div id="pair-results" hidden>
@@ -137,7 +140,7 @@
       </div>
       <table>
         <thead><tr>
-          <th>#</th><th>Name</th><th>Recorded</th><th>Now</th><th>Width × height</th><th>Near – far</th><th>X, Y from surface</th><th>Height</th><th></th>
+          <th>#</th><th>Name</th><th>Recorded</th><th>Now</th><th>Width × height</th><th>Near – far</th><th>X, Y from surface</th><th>Height (estimate)</th><th></th>
         </tr></thead>
         <tbody id="measurement-rows"></tbody>
       </table>

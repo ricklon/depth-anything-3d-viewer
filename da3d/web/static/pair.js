@@ -7,6 +7,7 @@ import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
 const SVG = 'http://www.w3.org/2000/svg';
 const ZOOM = 5;
 const MAX_MISMATCH = 4; // Pixels; clicks that disagree by more are probably different points.
+const SPOT_REACH = 6; // Pixels from a click to a coloured point.
 const $ = (id) => document.getElementById(id);
 
 function shape(tag, attributes, text = '') {
@@ -15,6 +16,8 @@ function shape(tag, attributes, text = '') {
   node.textContent = text;
   return node;
 }
+
+const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /** Put corners in order around their block, clockwise from the first one clicked. */
 function aroundBlock(clicks) {
@@ -40,6 +43,8 @@ export class PairHeights {
     this.views = [null, null];
     this.points = [];
     this.pending = null; // A point clicked in the first picture only.
+    this.spots = []; // Places the server could match in both pictures.
+    this.finding = false;
     this.nextId = 1;
     this.sides = [0, 1].map((index) => {
       const root = document.querySelectorAll('.pair-view')[index];
@@ -121,14 +126,17 @@ export class PairHeights {
     }
     if (!this.#ready) return 'Count the squares inside your 4 clicks, enter them, then press Match grids.';
     if (this.pending) return 'Now click the same point in picture 2. It lies on the dashed line. Esc cancels.';
+    if (this.finding) return 'Grids matched. Looking for points to measure…';
     return `Grids matched. The camera moved ${formatLength(distanceBetween(first.camera, second.camera), this.getUnit())}. `
-      + 'Click a sharp corner or mark in picture 1.';
+      + 'The grid is 0 mm. In picture 1, click a coloured point, or any corner or mark, to measure its height.';
   }
 
   #unmatch() {
     this.run = null;
     this.pending = null;
     this.points = [];
+    this.spots = [];
+    this.finding = false;
     for (const view of this.views) if (view) view.camera = null;
     this.refresh();
   }
@@ -212,19 +220,73 @@ export class PairHeights {
       if (view.clicks.length === 4) view.clicks = aroundBlock(view.clicks);
       return this.refresh();
     }
-    if (index === 0) {
-      this.pending = at;
-      return this.refresh();
-    }
+    if (index === 0) return event.shiftKey ? this.#matchByHand(at) : this.#measure(at);
     if (!this.pending) return this.#message('Click the point in picture 1 first.', true);
     const result = triangulate(this.views[0].camera, this.pending, view.camera, at);
     if (!result || result.mismatch > MAX_MISMATCH) {
       return this.#message('That does not match the point in picture 1. Click the same point, on the dashed line.', true);
     }
-    const id = this.nextId++;
-    this.points.push({ id, name: `Height ${id}`, pixels: [this.pending, at], ...result });
+    this.#add([this.pending, at], result);
+  }
+
+  #add(pixels, result) {
     this.pending = null;
+    if (!this.points.some((point) => apart(point.pixels[0], pixels[0]) < 0.5)) {
+      const id = this.nextId++;
+      this.points.push({ id, name: `Height ${id}`, pixels, ...result });
+    }
     this.refresh();
+  }
+
+  #matchByHand(at) {
+    this.pending = at;
+    this.refresh();
+  }
+
+  /** Spots the server can see in both pictures: all of them, or the one at a click. */
+  async #findSpots(near = null) {
+    const pictures = this.views.map(({ canvas }) => canvas.toDataURL('image/jpeg', 0.95).split(',')[1]);
+    const response = await fetch('/api/match', {
+      method: 'POST', body: JSON.stringify({ pictures, cameras: this.views.map(({ camera }) => camera), near }),
+    });
+    if (!response.ok) throw new Error();
+    return (await response.json()).spots;
+  }
+
+  async #measure(at) {
+    const run = {};
+    this.run = run;
+    this.pending = null;
+    let spot = this.spots.filter(({ pixels }) => apart(pixels[0], at) <= SPOT_REACH)
+      .sort((a, b) => apart(a.pixels[0], at) - apart(b.pixels[0], at))[0];
+    try {
+      spot ??= (await this.#findSpots(at))[0];
+    } catch {
+      if (this.run === run) this.#message('Could not search the pictures. Restart “da3d ui” if it was updated.', true);
+      return;
+    }
+    if (this.run !== run) return;
+    const result = spot && triangulate(this.views[0].camera, spot.pixels[0], this.views[1].camera, spot.pixels[1]);
+    if (result) return this.#add(spot.pixels, result);
+    this.#matchByHand(at);
+    this.#message('Not enough detail there to find it in picture 2. Click where the dashed line crosses the same edge in picture 2, '
+      + 'or press Esc and choose a coloured point. A pen mark on tape helps on plain surfaces.');
+  }
+
+  async #showSpots() {
+    const { views } = this;
+    const cameras = views.map(({ camera }) => camera);
+    this.finding = true;
+    this.refresh();
+    let spots = [];
+    try {
+      spots = await this.#findSpots();
+    } catch { /* Points can still be clicked, and a click reports the problem. */ }
+    if (cameras.some((camera, index) => views[index]?.camera !== camera)) return;
+    this.finding = false;
+    this.spots = spots;
+    if (this.pending) this.#draw();
+    else this.refresh();
   }
 
   async #match() {
@@ -263,11 +325,18 @@ export class PairHeights {
     }
     if (error) return this.#message(error, true);
     this.views.forEach((view, index) => { Object.assign(view, { camera: replies[index].camera, found: replies[index].corners }); });
-    this.refresh();
+    this.#showSpots();
   }
 
   #draw() {
     $('pair-save').disabled = !this.views.every(Boolean);
+    const step = !this.views.every(Boolean) ? 0 : this.#ready ? 2 : 1;
+    [...$('pair-steps').children].forEach((item, index) => {
+      if (index === step) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+    this.#drawLegend();
+    const top = this.#highest;
     $('pair-submit').disabled = !this.views.every((view) => view?.clicks.length === 4) || this.#ready;
     for (const [index, { overlay, canvas }] of this.sides.entries()) {
       const view = this.views[index];
@@ -281,7 +350,13 @@ export class PairHeights {
           shape('text', { x: cx + size, y: cy - size / 2, 'font-size': size * 2.4 }, text),
         );
       };
-      if (view?.camera) {
+      for (const { pixels, height } of this.spots) {
+        const [x, y] = pixels[index];
+        // Blue on the grid, through green, to red at the highest point.
+        const hue = 240 * (1 - Math.min(1, Math.max(0, height / top)));
+        nodes.push(shape('circle', { cx: x + 0.5, cy: y + 0.5, r: size / 2.5, class: 'spot', fill: `hsl(${hue} 100% 55%)` }));
+      }
+      if (view?.camera && !this.spots.length) {
         for (const [x, y] of view.found) nodes.push(shape('circle', { cx: x + 0.5, cy: y + 0.5, r: size / 4, class: 'found' }));
       }
       if (view?.clicks.length === 4) {
@@ -298,9 +373,22 @@ export class PairHeights {
     }
   }
 
+  get #highest() {
+    return Math.max(0.01, ...this.spots.map(({ height }) => height));
+  }
+
+  #drawLegend(under = null) {
+    const unit = this.getUnit();
+    $('pair-legend').hidden = !this.spots.length;
+    $('pair-highest').textContent = formatLength(this.#highest, unit);
+    $('pair-under').textContent = under ? `This point: ${formatSigned(under.height, unit)}` : `${this.spots.length} points found`;
+  }
+
   #magnify(index, event) {
     const loupe = $('loupe');
     const at = this.#position(index, event);
+    this.#drawLegend(at && this.spots.filter(({ pixels }) => apart(pixels[index], at) <= SPOT_REACH)
+      .sort((a, b) => apart(a.pixels[index], at) - apart(b.pixels[index], at))[0]);
     loupe.hidden = !at;
     if (!at) return;
     const context = loupe.getContext('2d');

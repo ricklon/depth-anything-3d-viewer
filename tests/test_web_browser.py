@@ -1,5 +1,6 @@
 """Drives the real page in Chromium with a fake model and Chromium's fake camera."""
 
+import base64
 import json
 import re
 import threading
@@ -435,7 +436,9 @@ def test_heights_from_two_pictures(page, tmp_path):
 
     views = [places for _, places in pictures.values()]
     for mark in range(len(marks)):
+        page.keyboard.down("Shift")  # By hand: these marks are not drawn in the pictures.
         click(0, views[0][4 + mark])
+        page.keyboard.up("Shift")
         expect(page.locator(".pair-view .guide")).to_be_attached()
         click(1, views[1][4 + mark])
     rows = page.locator("#pair-rows-body tr")
@@ -446,7 +449,9 @@ def test_heights_from_two_pictures(page, tmp_path):
         seen = row.locator("td").nth(6).inner_text().replace("−", "-").replace(" mm", "").split(",")
         assert [float(v) for v in seen] == pytest.approx([x * 1000, -y * 1000], abs=1.5)
 
+    page.keyboard.down("Shift")
     click(0, views[0][4])
+    page.keyboard.up("Shift")
     click(1, views[1][4] + [0, 40])
     expect(page.locator("#pair-message")).to_contain_text("does not match")
     expect(rows).to_have_count(3)
@@ -486,6 +491,56 @@ def test_heights_from_two_pictures(page, tmp_path):
     expect(page.locator("#pair-message")).to_contain_text("Picture 1: click the 4 outside corners")
     expect(rows).to_have_count(0)
     expect(page.locator("#pair-save")).to_be_enabled()
+
+
+def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
+    """The page finds the matching spot itself, and says so when it cannot."""
+    tops = [(0.03, 0.082, 0.045, 0.03)]
+    marks = [(0.0525, 0.1045, 0.03)]
+    shots = [
+        grid_picture(609, 12, 0.3, (640, 480), move=(0.04, 0), marks=marks, tops=tops),
+        grid_picture(609, 5, 0.31, (640, 480), move=(-0.04, 0.01), marks=marks, tops=tops),
+    ]
+    example = {
+        "format": "da3d-heights", "version": 1, "columns": 5, "rows": 3, "square": 0.0254,
+        "points": [], "views": [
+            {
+                "source": "test", "focal": 609, "clicks": places[:4].tolist(),
+                "picture": "data:image/png;base64,"
+                + base64.b64encode(cv2.imencode(".png", picture)[1]).decode(),
+            }
+            for picture, places in shots
+        ],
+    }
+    (tmp_path / "example.json").write_text(json.dumps(example))
+    page.click("#pair-open")
+    expect(page.locator("#pair-steps [aria-current]")).to_have_text("Take 2 pictures")
+    page.set_input_files("#pair-file", tmp_path / "example.json")
+    message = page.locator("#pair-message")
+    expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
+    expect(page.locator("#pair-steps [aria-current]")).to_have_text("Click points to measure")
+    assert page.locator(".pair-view").first.locator(".spot").count() > 20
+    expect(page.locator("#pair-highest")).to_have_text(re.compile(r"^(29|3[0-3])\.\d mm$"))
+
+    place = """(svg, [x, y]) => {
+        const p = new DOMPoint(x + 0.5, y + 0.5).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+    }"""
+    first = page.locator(".pair-view svg").first
+
+    page.mouse.click(*first.evaluate(place, shots[0][1][4].tolist()))
+    rows = page.locator("#pair-rows-body tr")
+    expect(rows).to_have_count(1)
+    expect(rows.first.locator("td").nth(2)).to_have_text(re.compile(r"^\+(29|30)\.\d mm$"))
+
+    # The middle of a plain square cannot be matched, so it is never given a height.
+    plain = shots[0][1][0] * 0.5 + shots[0][1][2] * 0.5
+    page.mouse.click(*first.evaluate(place, plain.tolist()))
+    expect(message).to_contain_text("Not enough detail")
+    expect(page.locator(".pair-view .guide")).to_be_attached()
+    expect(rows).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(message).to_contain_text("click a coloured point")
 
 
 def test_switching_source_mid_frame_keeps_working(page, monkeypatch):

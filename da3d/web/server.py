@@ -1,6 +1,7 @@
 """Loopback-only web server that turns browser camera frames into depth."""
 
 import asyncio
+import base64
 import json
 import threading
 import time
@@ -17,6 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import HTTPConnection
 
 from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
+from da3d.web.match import View, find_spots
 from da3d.web.protocol import encode_depth
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -95,6 +97,15 @@ def _decode_frame(data: bytes) -> np.ndarray:
     return frame
 
 
+async def _read_body(request: Request, limit: int) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            raise HTTPException(413)
+    return bytes(body)
+
+
 def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
     """Build the app. load_estimator(metric) returns a streaming depth estimator."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -127,14 +138,10 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
         """Measure a square grid in the posted picture. Expected failures return an error."""
         if not _same_origin(request):
             raise HTTPException(403)
-        body = bytearray()
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > MAX_MESSAGE_BYTES:
-                raise HTTPException(413)
+        body = await _read_body(request, MAX_MESSAGE_BYTES)
         try:
             points = np.array([float(value) for value in corners.split(",")]).reshape(4, 2)
-            frame = _decode_frame(bytes(body))
+            frame = _decode_frame(body)
         except ValueError as error:
             raise HTTPException(400, "Malformed grid request") from error
         try:
@@ -149,6 +156,27 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
                     f"{count[1]} down, not {columns} and {rows}. Change the numbers and try again."
                 }
             return {"error": str(error)}
+
+    @app.post("/api/match")
+    async def post_match(request: Request) -> dict:
+        """Find spots seen in both posted pictures, or the one nearest to a click."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 3 * MAX_MESSAGE_BYTES)
+        try:
+            data = json.loads(body)
+            frames = [_decode_frame(base64.b64decode(text)) for text in data["pictures"]]
+            views = [View.from_dict(camera) for camera in data["cameras"]]
+            near = data.get("near")
+            if near is not None:
+                near = np.array(near, float).reshape(2)
+                if not (near >= 0).all() or not (near < frames[0].shape[1::-1]).all():
+                    raise ValueError("The click is outside the picture")
+            if len(frames) != 2 or len(views) != 2:
+                raise ValueError("Two pictures are needed")
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+            raise HTTPException(400, "Malformed match request") from error
+        return {"spots": await run_in_threadpool(find_spots, frames, views, near)}
 
     @app.websocket("/ws")
     async def depth_socket(websocket: WebSocket) -> None:
