@@ -15,6 +15,15 @@ function shape(tag, attributes, text = '') {
   return node;
 }
 
+/** Put corners in order around their block, clockwise from the first one clicked. */
+function aroundBlock(clicks) {
+  const middle = [0, 1].map((axis) => clicks.reduce((sum, at) => sum + at[axis], 0) / clicks.length);
+  const angle = ([x, y]) => Math.atan2(y - middle[1], x - middle[0]);
+  const sorted = [...clicks].sort((a, b) => angle(a) - angle(b));
+  const start = sorted.indexOf(clicks[0]);
+  return [...sorted.slice(start), ...sorted.slice(0, start)];
+}
+
 export class PairHeights {
   /** takePicture() returns { canvas, source, focal }, or throws an Error that says why not. */
   constructor({ takePicture, getUnit, onToggle }) {
@@ -88,8 +97,10 @@ export class PairHeights {
     if (!second) return 'Without touching the objects, move the camera about 100 mm sideways and take picture 2. Or choose another camera.';
     for (const [index, view] of this.views.entries()) {
       if (view.clicks.length < 4) {
-        return `Picture ${index + 1}: click the 4 corners of a block of squares, going around it. `
-          + `Use the same block, starting corner and direction in both pictures. Next: corner ${view.clicks.length + 1}.`;
+        const left = 4 - view.clicks.length;
+        return `Picture ${index + 1}: click the 4 outside corners of a block of squares, all on bare grid, not on an object. `
+          + (index ? 'Use the same block, and click the same corner first. ' : 'Remember which corner you click first. ')
+          + `${left} to go.`;
       }
     }
     if (!this.#ready) return 'Count the squares inside your 4 clicks, enter them, then press Match grids.';
@@ -137,6 +148,7 @@ export class PairHeights {
     const view = this.views[index];
     if (!this.#ready) {
       if (view.clicks.length < 4) view.clicks.push(at);
+      if (view.clicks.length === 4) view.clicks = aroundBlock(view.clicks);
       return this.refresh();
     }
     if (index === 0) {
@@ -183,7 +195,7 @@ export class PairHeights {
     if (this.run !== run) return;
     $('pair-submit').disabled = false;
     if (!error && replies[0].firstSide !== replies[1].firstSide) {
-      error = 'The corners were clicked in a different order. Start over, using the same starting corner and direction.';
+      error = 'The first corner is not the same one in both pictures. Press Click corners again and start at the same corner.';
     }
     if (!error && distanceBetween(replies[0].camera, replies[1].camera) < 0.1 * replies[0].distance) {
       error = 'The camera hardly moved between the pictures. Move it further and retake picture 2.';
@@ -210,7 +222,10 @@ export class PairHeights {
       if (view?.camera) {
         for (const [x, y] of view.found) nodes.push(shape('circle', { cx: x + 0.5, cy: y + 0.5, r: size / 4, class: 'found' }));
       }
-      view?.clicks.forEach((at, corner) => cross(at, 'corner', view.camera ? '' : corner + 1));
+      if (view?.clicks.length === 4) {
+        nodes.push(shape('polygon', { points: view.clicks.map(([x, y]) => `${x + 0.5},${y + 0.5}`).join(' '), class: 'block' }));
+      }
+      view?.clicks.forEach((at, corner) => cross(at, 'corner', corner ? '' : 'first'));
       for (const point of this.points) cross(point.pixels[index], 'point', `${point.id}: ${formatSigned(point.point[2], this.getUnit())}`);
       if (this.pending && index === 0) cross(this.pending, 'draft', '');
       if (this.pending && index === 1) {

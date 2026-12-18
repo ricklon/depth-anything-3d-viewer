@@ -105,8 +105,9 @@ the camera moves, and the grid turns that shift into a height.
 2. Press **Heights from 2 pictures**, then **Take picture 1**.
 3. Keep the objects still. Move the camera about 100 mm sideways, at a similar distance, and take
    picture 2. A second calibrated camera works too: choose it under **Source** and press **Start**.
-4. Click the four corners of the same block in both pictures, going around it. Start at the same
-   corner and go the same way in both. Avoid a square block, because a mix-up cannot be detected.
+4. Click the four outside corners of the same block in both pictures. Click the same corner first in
+   both; the others can be in any order. Every corner must be on bare grid, not on an object. Avoid
+   a block with equal sides, because starting at the wrong corner cannot be detected.
 5. Enter the block's size and press **Match grids**.
 6. Click a sharp corner or mark in picture 1, then the same one in picture 2. It lies on the dashed
    line. The magnifier helps you click exactly.

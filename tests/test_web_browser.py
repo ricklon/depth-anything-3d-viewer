@@ -412,14 +412,18 @@ def test_heights_from_two_pictures(page, tmp_path):
     def click(picture, at):
         page.mouse.click(*page.locator(".pair-view svg").nth(picture).evaluate(place, list(at)))
 
+    page.set_viewport_size({"width": 860, "height": 1300})  # Tall: the pictures stack.
     page.click("#pair-open")
+    first, second = (page.locator(".pair-view").nth(i).bounding_box() for i in range(2))
+    assert second["y"] >= first["y"] + first["height"]
     for index, name in enumerate(pictures):
         page.set_input_files("#file", tmp_path / name)
         expect(page.locator("#stats")).to_contain_text("fps")
         page.get_by_role("button", name=f"Take picture {index + 1}").click()
         expect(page.get_by_role("button", name=f"Retake picture {index + 1}")).to_be_visible()
     for index, (_, places) in enumerate(pictures.values()):
-        for corner in places[:4].tolist():
+        # Only the first corner has to be the same one.
+        for corner in places[[0, 2, 1, 3] if index else [0, 1, 2, 3]].tolist():
             click(index, corner)
     page.fill("#pair-columns", "5")
     page.fill("#pair-rows", "3")
