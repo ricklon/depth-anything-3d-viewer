@@ -450,6 +450,24 @@ def test_heights_from_two_pictures(page, tmp_path):
         seen = row.locator("td").nth(6).inner_text().replace("−", "-").replace(" mm", "").split(",")
         assert [float(v) for v in seen] == pytest.approx([x * 1000, -y * 1000], abs=1.5)
 
+    # The straight line between two points at different heights, and its length along the grid.
+    page.click("#distance-open")
+    click(0, views[0][4])
+    expect(page.locator("#pair-message")).to_contain_text("From point 1")
+    click(0, views[0][4])
+    expect(page.locator("#pair-message")).to_contain_text("same point")
+    click(0, views[0][5])
+    line = page.locator("#distance-rows tr")
+    expect(line).to_have_count(1)
+    values = [float(line.locator("td").nth(i).inner_text().split()[0]) for i in (2, 6, 7)]
+    across = np.subtract(marks[0], marks[1]) * 1000
+    assert values == pytest.approx(
+        [np.linalg.norm(across), np.hypot(*across[:2]), abs(across[2])], abs=1.5
+    )
+    expect(page.locator(".pair-view line.distance")).to_have_count(2)
+    page.get_by_label("Distance 1 to 2 measured by hand").fill("60 mm")
+    distance = line.locator("td").nth(2).inner_text()
+
     page.keyboard.down("Shift")
     click(0, views[0][4])
     page.keyboard.up("Shift")
@@ -477,6 +495,8 @@ def test_heights_from_two_pictures(page, tmp_path):
     assert [row.locator("td").nth(2).inner_text() for row in rows.all()] == heights
     expect(page.get_by_label("Name of height 1")).to_have_value("Block")
     expect(page.get_by_label("Height 1 measured by hand")).to_have_value("50.8 mm")
+    expect(line.locator("td").nth(2)).to_have_text(distance)
+    expect(page.get_by_label("Distance 1 to 2 measured by hand")).to_have_value("60.0 mm")
 
     # A file without clicks still brings the pictures back, and a wrong file changes nothing.
     example = json.loads(saved.read_text())
@@ -486,7 +506,7 @@ def test_heights_from_two_pictures(page, tmp_path):
     expect(rows).to_have_count(3)
     for view in example["views"]:
         view["clicks"] = []
-    example.update(columns=None, rows=None, square=None, points=[])
+    example.update(columns=None, rows=None, square=None, points=[], distances=[])
     (tmp_path / "pictures.json").write_text(json.dumps(example))
     page.set_input_files("#pair-file", tmp_path / "pictures.json")
     expect(page.locator("#pair-message")).to_contain_text("Picture 1: click the 4 outside corners")
@@ -651,6 +671,7 @@ def test_sessions_save_themselves_and_can_be_returned_to(page, tmp_path):
     expect(name).to_have_value(re.compile("^Session "))
 
     # A session that cannot be worked out again, such as with the server down, is not overwritten.
+    # The reply about the picture just taken comes late, and must not hide the reason.
     page.route("**/api/grid*", lambda route: route.fulfill(status=200, json={"error": "No grid."}))
     choose("1 height)")
     expect(message).to_contain_text("“Shoe insert” is unchanged")
@@ -737,6 +758,17 @@ def test_an_object_is_scanned_by_a_click_or_a_traced_outline(page, tmp_path):
     rows = [[float(value) for value in line.split(",")] for line in lines[1:]]
     assert len(rows) > 5000
     assert max(row[0] for row in rows) - min(row[0] for row in rows) == pytest.approx(60, abs=5)
+
+    # Both ends can be anywhere on the scan. The exact answer here is 76.2 mm.
+    page.click("#distance-open")
+    page.mouse.click(*point(np.add(at, [0, -60])))
+    expect(message).to_contain_text("From point")
+    page.mouse.click(*point(np.add(at, [0, 60])))
+    expect(page.locator("#distance-rows tr")).to_have_count(1)
+    expect(page.locator("#distance-rows td").nth(2)).to_have_text(re.compile(r"^7[4-8]\.\d mm"))
+    page.locator("#pair-rows-body tr").first.get_by_role("button", name="Delete").click()
+    expect(page.locator("#distance-rows tr")).to_have_count(0)
+    page.locator("#pair-rows-body tr").first.get_by_role("button", name="Delete").click()
 
     # It comes back with its session, without choosing the object again.
     expect(page.locator("#session-list option:checked")).to_contain_text("0 heights, scan)")
@@ -887,5 +919,5 @@ def test_two_pictures_need_a_calibrated_camera(page):
     page.click("#pair-open")
     page.get_by_role("button", name="Take picture 1").click()
     expect(page.locator("#pair-message")).to_contain_text("Calibrate from grid")
-    page.get_by_role("button", name="Close").click()
+    page.get_by_role("button", name="Back to live view").click()
     expect(page.locator("#overlay")).to_be_visible()

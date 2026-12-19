@@ -4,7 +4,7 @@ const FORMAT = 'da3d-heights';
 const isPixel = (at) => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite);
 const isCount = (value) => value === null || (Number.isInteger(value) && value >= 1 && value <= 60);
 
-export function writeExample({ name, saved, views, points, outline, columns, rows, square }) {
+export function writeExample({ name, saved, views, points, distances, outline, columns, rows, square }) {
   return JSON.stringify({
     format: FORMAT,
     version: 1,
@@ -19,8 +19,11 @@ export function writeExample({ name, saved, views, points, outline, columns, row
       const { source, focal, clicks, picture } = view;
       return { source, focal, clicks, picture };
     }),
-    points: points.map(({ name, pixels, actual, from }) => ({
-      name, pixels, actual: actual ?? null, from: from ? points.indexOf(from) : null, // Whose height it shares.
+    distances: distances.map(({ name, ends, actual }) => ({
+      name, ends: ends.map((end) => points.indexOf(end)), actual: actual ?? null,
+    })),
+    points: points.map(({ name, pixels, actual, from, scanned }) => ({
+      name, pixels, scanned: Boolean(scanned), actual: actual ?? null, from: from ? points.indexOf(from) : null, // Whose height it shares.
     })),
   });
 }
@@ -38,7 +41,7 @@ async function readPicture(url) {
 
 /** Throws if the text is not a complete example. */
 export async function readExample(text) {
-  const { format, version, name: title, saved, columns, rows, square, views, points, outline = null } = JSON.parse(text);
+  const { format, version, name: title, saved, columns, rows, square, views, points, distances = [], outline = null } = JSON.parse(text);
   const valid = format === FORMAT && version === 1 && isCount(columns) && isCount(rows)
     && (square === null || (Number.isFinite(square) && square > 0))
     && views.length === 2 && views.every(({ focal, clicks, picture }) => focal > 0 && Number.isFinite(focal)
@@ -46,11 +49,13 @@ export async function readExample(text) {
     && (outline === null || (outline.length >= 3 && outline.length <= 5000 && outline.every(isPixel)))
     && points.every(({ name, pixels, actual, from = null }) => typeof name === 'string' && pixels.length === 2
       && pixels.every(isPixel) && (actual === null || Number.isFinite(actual))
-      && (from === null || (points[from] && (points[from].from ?? null) === null)));
+      && (from === null || (points[from] && (points[from].from ?? null) === null)))
+    && distances.every(({ name, ends, actual }) => typeof name === 'string' && ends.length === 2 && ends[0] !== ends[1]
+      && ends.every((end) => Number.isInteger(end) && points[end]) && (actual === null || Number.isFinite(actual)));
   if (!valid) throw new Error('Not an example');
   const canvases = await Promise.all(views.map(({ picture }) => readPicture(picture)));
   return {
-    name: typeof title === 'string' ? title : '', saved: Date.parse(saved) || Date.now(), columns, rows, square, points, outline,
+    name: typeof title === 'string' ? title : '', saved: Date.parse(saved) || Date.now(), columns, rows, square, points, distances, outline,
     views: views.map(({ source, focal, clicks, picture }, index) => ({
       canvas: canvases[index], picture, source: String(source), focal, clicks, camera: null,
     })),

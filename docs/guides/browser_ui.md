@@ -116,6 +116,8 @@ the camera moves, and the grid turns that shift into a height.
 6. Coloured points appear where the page found the same spot in both pictures: blue is on the grid,
    red is the highest. In picture 1, click one, or any other corner or mark, to add its height.
 
+**Back to live view**, at the top right, leaves this mode. Your session stays as it is.
+
 There is no surface to set here: the grid is 0 mm. **Set surface** belongs to the single-picture
 measurements, whose heights are only estimates.
 
@@ -138,6 +140,15 @@ If all heights are off by a similar percentage, the focal length is wrong. Measu
 point with a caliper, type its height and press **Calibrate** beside it. This corrects every height
 and the saved calibration for that camera. Then check an object of a different height: the one you
 calibrated from will always look right.
+
+#### Measure a distance
+
+Press **Measure a distance**, then click both ends in picture 1. An end can be a point you already
+measured or a new corner or mark. The table shows the straight line between them, its length along the
+grid and the height difference. Type the real length under **Measured by hand** to compare.
+
+Once an object is scanned, an end can be anywhere on it: places with nothing to match take their
+height from the scan and say "from scan". Deleting a point also deletes its distances.
 
 #### Scan a whole object
 

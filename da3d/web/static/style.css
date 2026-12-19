@@ -135,3 +135,7 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
 .pair-view .outline { stroke: #fff; }
 .pair-view .trace { stroke: #fff; stroke-dasharray: 4 3; }
 .pair-view image { pointer-events: none; }
+.pair-view .distance { stroke: #fff; }
+#distance-table { margin-bottom: 12px; }
+.pair-view text.length { fill: var(--accent); }
+#pair-close { margin-left: auto; }

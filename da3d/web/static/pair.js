@@ -3,7 +3,7 @@ import { readExample, writeExample } from './example.js';
 import { toCsv } from './measure.js';
 import { base64, heightHue, paintScan, readScan, scanObject } from './scan.js';
 import { listSessions, readSession, removeSession, writeSession } from './sessions.js';
-import { distanceBetween, guideLine, pointAtHeight, project, triangulate } from './triangulate.js';
+import { distanceBetween, guideLine, measureLine, pointAtHeight, project, triangulate } from './triangulate.js';
 import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -46,6 +46,10 @@ const newSession = (name = `Session ${shortTime(Date.now())}`) => ({ id: crypto.
 
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+/** The item seen closest to a pixel of the first picture, within reach of a click. */
+const closest = (items, at) => items.filter(({ pixels }) => apart(pixels[0], at) <= SPOT_REACH)
+  .sort((a, b) => apart(a.pixels[0], at) - apart(b.pixels[0], at))[0];
+
 /** Put corners in order around their block, clockwise from the first one clicked. */
 function aroundBlock(clicks) {
   const middle = [0, 1].map((axis) => clicks.reduce((sum, at) => sum + at[axis], 0) / clicks.length);
@@ -80,7 +84,9 @@ export class PairHeights {
     this.locating = 0;
     this.notice = ''; // The result of calibrating, until the next point.
     this.nextId = 1;
-    this.mode = ''; // 'pick' or 'trace' while choosing an object to scan.
+    this.mode = ''; // 'pick' or 'trace' while choosing an object to scan, 'distance' while choosing two points.
+    this.distances = []; // { name, ends: two points, actual }.
+    this.ends = []; // Points chosen so far for the next distance.
     this.trace = [];
     this.outline = null; // Of the scanned object. Saved, so that it can be scanned again.
     this.scan = null; // Its heights.
@@ -111,6 +117,7 @@ export class PairHeights {
     $('pair-close').onclick = () => this.close();
     $('pair-download').onclick = () => this.#download();
     for (const mode of ['pick', 'trace']) $(`scan-${mode}`).onclick = () => this.#setMode(this.mode === mode ? '' : mode);
+    $('distance-open').onclick = () => this.#setMode(this.mode === 'distance' ? '' : 'distance');
     $('scan-remove').onclick = () => { this.#dropScan(); this.refresh(); };
     $('scan-download').onclick = () => this.#downloadScan();
     $('pair-save').onclick = () => this.#saveFile();
@@ -194,6 +201,10 @@ export class PairHeights {
     }
     if (this.pending) return 'Now click the same point in picture 2. It lies on the dashed line. Esc cancels.';
     if (this.scanRun) return 'Scanning the object. This takes a few seconds…';
+    if (this.mode === 'distance') {
+      return this.ends.length ? `From point ${this.ends[0].id}. Now click the other end in picture 1. Esc cancels.`
+        : 'In picture 1, click one end of the distance: a point you measured, or any corner or mark. Esc cancels.';
+    }
     if (this.mode === 'pick') return 'In picture 1, click the middle of the object. If it touches something else, use Trace an object. Esc cancels.';
     if (this.mode === 'trace') {
       return this.trace.length < 3 ? 'In picture 1, click around the edge of the object. Esc cancels.'
@@ -211,6 +222,7 @@ export class PairHeights {
     this.restoring = null;
     this.pending = null;
     this.points = [];
+    this.distances = [];
     this.spots = [];
     this.finding = false;
     this.notice = '';
@@ -263,7 +275,11 @@ export class PairHeights {
         } catch { /* The user can still click the corners. */ }
         this.locating -= 1;
         // The user may have retaken the picture or started clicking meanwhile.
-        if (this.views[index] !== view || view.clicks.length || this.byHand) return this.refresh();
+        if (this.views[index] !== view || view.clicks.length || this.byHand) {
+          // Do not wipe an error about what they did instead.
+          if (!$('pair-message').classList.contains('error')) this.refresh();
+          return;
+        }
         if (!corners) continue;
         view.clicks = corners;
         view.remembered = grid === remembered;
@@ -324,7 +340,7 @@ export class PairHeights {
     const grid = this.#ready ? this.matched : {
       columns: null, rows: null, ...this.#counts(), square: parseLength($('pair-square').value, this.getUnit()),
     };
-    return writeExample({ name: this.session.name, saved, views: this.views, points: this.points, outline: this.outline, ...grid });
+    return writeExample({ name: this.session.name, saved, views: this.views, points: this.points, distances: this.distances, outline: this.outline, ...grid });
   }
 
   #keep() {
@@ -461,7 +477,7 @@ export class PairHeights {
   }
 
   /** Show a saved session, and work its heights out again from the pictures. */
-  async #restore({ views, points, outline, columns, rows, square }, session) {
+  async #restore({ views, points, distances, outline, columns, rows, square }, session) {
     this.#flush();
     // Anything that goes wrong or interrupts this carries on in a copy, so the saved session stays whole.
     this.#useSession(newSession(`${session.name} (copy)`));
@@ -474,7 +490,7 @@ export class PairHeights {
     const run = {};
     this.restoring = run;
     const lost = columns && rows && square && views.every((view) => view.clicks.length === 4)
-      ? await this.#restorePoints(views, points) : points.map(({ name }) => name);
+      ? await this.#restorePoints(views, points, distances) : points.map(({ name }) => name);
     if (this.restoring !== run) return; // The user did something else meanwhile.
     if (outline && !this.#ready) lost.push('the scanned object');
     if (!lost.length) {
@@ -493,7 +509,7 @@ export class PairHeights {
   }
 
   /** Returns the names of points that could not be restored. */
-  async #restorePoints(views, points) {
+  async #restorePoints(views, points, distances) {
     await this.#match();
     if (!this.#ready || this.views.some((view, index) => view !== views[index])) return points.map(({ name }) => name);
     const items = points.map(({ pixels, from = null }) => {
@@ -503,9 +519,12 @@ export class PairHeights {
     points.forEach(({ pixels, from = null }, index) => {
       if (from !== null && items[from]) items[index] = this.#level(pixels[0], items[from]);
     });
-    points.forEach(({ name, actual }, index) => {
-      if (items[index]) this.points.push(Object.assign(items[index], { id: this.nextId++, name, actual }));
+    points.forEach(({ name, actual, scanned }, index) => {
+      if (items[index]) this.points.push(Object.assign(items[index], { id: this.nextId++, name, actual, scanned }));
     });
+    for (const { name, ends, actual } of distances) {
+      if (ends.every((end) => items[end])) this.distances.push({ name, actual, ends: ends.map((end) => items[end]) });
+    }
     return points.filter((_, index) => !items[index]).map(({ name }) => name);
   }
 
@@ -528,14 +547,17 @@ export class PairHeights {
       if (view.clicks.length === 4) this.#locate();
       return;
     }
-    if (this.mode) return index ? this.#message('Choose the object in picture 1.', true) : this.#choose(at);
+    if (this.mode === 'distance' && index === 0 && !this.pending && !event.shiftKey) {
+      const point = closest(this.points, at);
+      if (point) return this.#end(point);
+    } else if (this.mode && this.mode !== 'distance') return index ? this.#message('Choose the object in picture 1.', true) : this.#choose(at);
     if (index === 0) return event.shiftKey ? this.#matchByHand(at) : this.#measure(at);
     if (!this.pending) return this.#message('Click the point in picture 1 first.', true);
     const result = triangulate(this.views[0].camera, this.pending, view.camera, at);
     if (!result || result.mismatch > MAX_MISMATCH) {
       return this.#message('That does not match the point in picture 1. Click the same point, on the dashed line.', true);
     }
-    this.#add([this.pending, at], result);
+    this.#end(this.#add([this.pending, at], result));
   }
 
   #add(pixels, result) {
@@ -563,13 +585,14 @@ export class PairHeights {
   #setMode(mode) {
     this.mode = mode;
     this.trace = [];
+    this.ends = [];
     this.pending = null;
     this.notice = '';
     this.refresh();
   }
 
   #dropScan() {
-    Object.assign(this, { mode: '', trace: [], outline: null, scan: null, scanRun: null });
+    Object.assign(this, { mode: '', trace: [], ends: [], outline: null, scan: null, scanRun: null });
   }
 
   #choose(at) {
@@ -614,6 +637,8 @@ export class PairHeights {
     const { scan } = this;
     const unit = this.getUnit();
     $('scan-results').hidden = !scan;
+    $('distance-open').disabled = !this.#ready;
+    $('distance-open').ariaPressed = String(this.mode === 'distance');
     for (const mode of ['pick', 'trace']) {
       $(`scan-${mode}`).disabled = !this.#ready || Boolean(this.scanRun);
       $(`scan-${mode}`).ariaPressed = String(this.mode === mode);
@@ -662,8 +687,7 @@ export class PairHeights {
     const plain = this.pending === this.plain ? this.pending : null;
     this.pending = null;
     const measured = this.points.filter(({ from }) => !from);
-    let spot = [...this.spots, ...measured].filter(({ pixels }) => apart(pixels[0], at) <= SPOT_REACH)
-      .sort((a, b) => apart(a.pixels[0], at) - apart(b.pixels[0], at))[0];
+    let spot = closest([...this.spots, ...measured], at);
     try {
       spot ??= (await this.#findSpots(at))[0];
     } catch {
@@ -676,12 +700,36 @@ export class PairHeights {
       const item = this.#add(spot.pixels, result);
       if (plain && !item.from) {
         const { pixels, ...level } = this.#level(plain, item);
-        this.#add(pixels, level);
+        return this.#end(this.#add(pixels, level));
       }
-      return;
+      return this.#end(item);
+    }
+    const here = this.scan && readScan(this.scan, at);
+    if (here) { // Plain, but the scan knows how high it is.
+      const point = pointAtHeight(this.views[0].camera, at, here.height);
+      const pixels = [at, project(this.views[1].camera, point)];
+      const { error } = triangulate(this.views[0].camera, pixels[0], this.views[1].camera, pixels[1]);
+      return this.#end(this.#add(pixels, { point, error, scanned: true }));
     }
     this.plain = at;
     this.#matchByHand(at);
+  }
+
+  /** Use a point as an end, if the user is measuring a distance. */
+  #end(point) {
+    if (this.mode !== 'distance') return;
+    if (this.ends[0] === point) return this.#message('That is the same point. Click the other end.', true);
+    this.ends.push(point);
+    if (this.ends.length === 2) {
+      const { ends } = this;
+      const same = this.distances.find((other) => ends.every((end) => other.ends.includes(end)));
+      if (!same) this.distances.push({ name: `Distance ${ends[0].id} to ${ends[1].id}`, ends });
+      const { length } = measureLine(this.views[0].camera, ends);
+      this.#setMode('');
+      if (this.scan) $('loupe').hidden = true;
+      this.notice = `From point ${ends[0].id} to point ${ends[1].id}: ${formatLength(length, this.getUnit())}.`;
+    }
+    this.refresh();
   }
 
   async #showSpots() {
@@ -848,6 +896,14 @@ export class PairHeights {
       }
       view?.clicks.forEach((at, corner) => cross(at, 'corner', corner ? '' : 'first'));
       for (const point of this.points) cross(point.pixels[index], 'point', `${point.id}: ${formatSigned(point.point[2], this.getUnit())}`);
+      for (const { ends } of this.distances) {
+        const [[x1, y1], [x2, y2]] = ends.map(({ pixels }) => pixels[index].map((value) => value + 0.5));
+        const { length } = measureLine(this.views[0].camera, ends);
+        nodes.push(
+          shape('line', { x1, y1, x2, y2, class: 'distance' }),
+          shape('text', { x: (x1 + x2) / 2 + size, y: (y1 + y2) / 2, 'font-size': size * 2.8, class: 'length' }, formatLength(length, this.getUnit())),
+        );
+      }
       if (this.pending && index === 0) cross(this.pending, 'draft', '');
       if (this.pending && index === 1) {
         const [[x1, y1], [x2, y2]] = guideLine(this.views[0].camera, this.pending, view.camera);
@@ -915,6 +971,9 @@ export class PairHeights {
       remove.onclick = () => {
         const sharing = this.points.filter((other) => other.from === item).length;
         this.points = this.points.filter((other) => other !== item && other.from !== item);
+        const kept = (end) => this.points.includes(end);
+        this.distances = this.distances.filter(({ ends }) => ends.every(kept));
+        this.ends = this.ends.filter(kept);
         this.refresh();
         if (sharing) this.#message(`Deleted point ${item.id} and ${sharing} that used its height.`);
       };
@@ -943,11 +1002,47 @@ export class PairHeights {
       };
       compare();
       for (const content of [
-        item.id, name, formatSigned(height, unit), item.from ? `same as point ${item.from.id}` : `± ${formatLength(item.error, unit)}`, actual, off,
+        item.id, name, formatSigned(height, unit), item.from ? `same as point ${item.from.id}` : `${item.scanned ? 'from scan, ' : ''}± ${formatLength(item.error, unit)}`, actual, off,
         `${formatSigned(x, unit)}, ${formatSigned(y, unit)}`, buttons,
       ]) row.insertCell().append(content);
       return row;
     }));
+    $('distance-table').hidden = !this.distances.length;
+    $('distance-rows').replaceChildren(...this.distances.map((item) => this.#distanceRow(item, unit)));
+  }
+
+  #distanceRow(item, unit) {
+    const row = document.createElement('tr');
+    const { length, flat, rise, error } = measureLine(this.views[0].camera, item.ends);
+    const between = item.ends.map(({ id }) => id).join(' to ');
+    const name = document.createElement('input');
+    name.value = item.name;
+    name.ariaLabel = `Name of distance ${between}`;
+    name.oninput = () => { item.name = name.value; this.#keep(); };
+    const actual = document.createElement('input');
+    actual.ariaLabel = `Distance ${between} measured by hand`;
+    actual.value = item.actual ? formatLength(item.actual, unit) : '';
+    const off = document.createElement('span');
+    const compare = () => { off.textContent = item.actual ? formatSigned(length - item.actual, unit) : ''; };
+    actual.oninput = () => {
+      item.actual = parseLength(actual.value, unit);
+      actual.setAttribute('aria-invalid', Boolean(actual.value.trim()) && !item.actual);
+      compare();
+      this.#keep();
+    };
+    compare();
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Delete';
+    remove.onclick = () => {
+      this.distances = this.distances.filter((other) => other !== item);
+      this.refresh();
+    };
+    for (const content of [
+      between, name, formatLength(length, unit), `± ${formatLength(error, unit)}`, actual, off, formatLength(flat, unit),
+      formatLength(rise, unit), remove,
+    ]) row.insertCell().append(content);
+    return row;
   }
 
   #download() {

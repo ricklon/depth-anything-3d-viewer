@@ -61,6 +61,22 @@ export function guideLine(first, a, second, low = -0.05, high = 0.6) {
   return [low, top].map((height) => project(second, pointAtHeight(first, a, height)));
 }
 
+/** The line between two measured points ({ point, error }), with the effect of a 1-pixel mismatch. */
+export function measureLine(view, ends) {
+  const [a, b] = ends.map(({ point }) => point);
+  const across = b.map((value, i) => value - a[i]);
+  const length = Math.hypot(...across);
+  let variance = 0;
+  for (const { point, error } of ends) {
+    // A wrong height also slides the point along the line of sight.
+    const moved = pointAtHeight(view, project(view, point), point[2] + error);
+    const stretch = length ? dot(across, moved.map((value, i) => value - point[i])) / length : error;
+    const pixel = Math.hypot(...point.map((value, i) => value - view.position[i])) / view.focal;
+    variance += stretch ** 2 + pixel ** 2;
+  }
+  return { length, flat: Math.hypot(across[0], across[1]), rise: Math.abs(across[2]), error: Math.sqrt(variance) };
+}
+
 export const distanceBetween = (first, second) => Math.hypot(
   ...first.position.map((value, i) => value - second.position[i]),
 );
