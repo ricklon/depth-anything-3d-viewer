@@ -139,10 +139,21 @@ point with a caliper, type its height and press **Calibrate** beside it. This co
 and the saved calibration for that camera. Then check an object of a different height: the one you
 calibrated from will always look right.
 
-**Save example** downloads one file with both pictures, your clicks, the grid size and the focal
-length. **Open example** loads it later, with no camera or model running, and works the heights out
-again from the pictures. The file contains your photos, so look at them before sharing it. Reloading
-the page clears pictures you have not saved.
+#### Sessions
+
+A session is one pair of pictures with your grid clicks, heights and hand measurements. It saves
+itself in this browser as you work, once both pictures are taken.
+
+- Type a name under **Session** so that you can find it again.
+- Choose one under **Saved sessions** to return to it. No camera or model has to be running. The page
+  works the heights out again from the pictures.
+- **New session** clears the page for the next objects. Once you have measured heights, taking a new
+  picture or changing the grid also starts another session, so the earlier heights are kept.
+- **Save to file** makes a copy to back up or move to another browser, and **Open file** adds one to
+  your sessions. The file contains your photos, so look at them before sharing it.
+
+Sessions belong to one browser and one address, so use the same `localhost` address each time.
+Clearing the site's data in the browser deletes them. Save the ones that matter to a file.
 
 ### Recommendations
 
@@ -173,9 +184,11 @@ Without metric depth, readings only compare near and far within one frame.
 ## Privacy
 
 The server only accepts connections from this computer and rejects requests from other websites.
-Frames go from your browser to the model and are not saved. **Save snapshot** and
-**Save example** download pictures through your browser. To recognise your mat, this browser also keeps
-the last matched picture 1 in its own storage until you clear the site's data. Measurements stay in the browser tab until you close it. The page loads nothing from the internet.
+Live frames go from your browser to the model and are not saved. **Save snapshot** and
+**Save to file** download pictures through your browser. Two-picture sessions, including their
+pictures, stay in this browser's storage until you press **Delete session** or clear the site's data.
+To recognise your mat, the last matched picture 1 is kept there too. Single-picture measurements stay
+in the browser tab until you close it. The page loads nothing from the internet.
 
 ## Limits
 

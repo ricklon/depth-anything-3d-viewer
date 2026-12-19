@@ -291,7 +291,7 @@ function applySettings() {
   $('depth-view').hidden = view() !== 'depth';
   $('overlay').toggleAttribute('hidden', !isFlat() || grid.active);
   $('grid-open').hidden = $('surface-open').hidden = !isFlat() || !metric || grid.active;
-  $('pair-open').hidden = grid.active; // A saved example needs no camera or model.
+  $('pair-open').hidden = grid.active; // A saved session needs no camera or model.
   if (!isFlat() || !metric) measurements.chooseSurface(false);
   $('reset-view').hidden = isFlat();
   $('measure').hidden = isFlat();

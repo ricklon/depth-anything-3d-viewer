@@ -1,6 +1,7 @@
 // Measure heights above a grid from two pictures, without using the depth model.
 import { readExample, writeExample } from './example.js';
 import { toCsv } from './measure.js';
+import { listSessions, readSession, removeSession, writeSession } from './sessions.js';
 import { distanceBetween, guideLine, pointAtHeight, project, triangulate } from './triangulate.js';
 import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
 
@@ -10,6 +11,7 @@ const MAX_MISMATCH = 4; // Pixels; clicks that disagree by more are probably dif
 const MIN_KNOWN_HEIGHT = 0.02; // Metres; a click error on anything lower would spoil the focal length.
 const MAX_FOCAL_CHANGE = 1.25;
 const SPOT_REACH = 6; // Pixels from a click to a coloured point.
+const SAVE_DELAY = 300; // Milliseconds, so that typing does not save every letter.
 const $ = (id) => document.getElementById(id);
 
 function shape(tag, attributes, text = '') {
@@ -35,6 +37,12 @@ function rememberedGrid() {
     return null;
   }
 }
+
+const shortTime = (time) => new Date(time).toLocaleString(undefined, {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+});
+
+const newSession = (name = `Session ${shortTime(Date.now())}`) => ({ id: crypto.randomUUID(), name, stored: false });
 
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
@@ -72,6 +80,10 @@ export class PairHeights {
     this.locating = 0;
     this.notice = ''; // The result of calibrating, until the next point.
     this.nextId = 1;
+    this.session = newSession();
+    this.savedText = ''; // What was last saved, to notice changes.
+    this.restoring = null; // Set while a session is opening: a half-opened one must not be saved.
+    this.kept = ''; // The session that was left as it was when new work started.
     this.sides = [0, 1].map((index) => {
       const root = document.querySelectorAll('.pair-view')[index];
       const side = {
@@ -84,20 +96,27 @@ export class PairHeights {
       return side;
     });
     $('pair-form').addEventListener('submit', (event) => { event.preventDefault(); this.#match(); });
-    $('pair-form').addEventListener('input', () => this.#unmatch());
+    $('pair-form').addEventListener('input', () => { this.#branch(); this.#unmatch(); });
     $('pair-restart').onclick = () => {
+      this.#branch();
       for (const view of this.views) if (view) view.clicks = [];
       this.byHand = true;
       this.#unmatch();
     };
     $('pair-close').onclick = () => this.close();
     $('pair-download').onclick = () => this.#download();
-    $('pair-save').onclick = () => this.#save();
+    $('pair-save').onclick = () => this.#saveFile();
+    $('session-new').onclick = () => { this.#flush(); this.#startNew(); };
+    $('session-delete').onclick = () => this.#deleteSession();
+    $('session-list').onchange = () => this.#openSession($('session-list').value);
+    $('session-name').oninput = () => { this.session.name = $('session-name').value; this.#keep(); };
+    addEventListener('visibilitychange', () => { if (document.hidden) this.#flush(); });
+    addEventListener('pagehide', () => this.#flush());
     $('pair-load').onclick = () => $('pair-file').click();
     $('pair-file').onchange = () => {
       const [file] = $('pair-file').files;
       $('pair-file').value = ''; // Let the same file be opened again.
-      if (file) this.#load(file);
+      if (file) this.#openFile(file);
     };
     addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !this.pending) return;
@@ -115,9 +134,11 @@ export class PairHeights {
     if (!$('pair-square').value) $('pair-square').value = this.getUnit() === 'in' ? '1 in' : '25.4 mm';
     this.onToggle();
     this.refresh();
+    this.#listSessions();
   }
 
   close() {
+    this.#flush();
     $('pair').hidden = true;
     $('loupe').hidden = true;
     this.onToggle();
@@ -125,9 +146,10 @@ export class PairHeights {
 
   refresh() {
     if (!this.active) return;
-    this.#message(this.#instruction());
+    this.#message((this.kept ? `Your earlier heights are saved as “${this.kept}”. ` : '') + this.#instruction());
     this.#draw();
     this.#buildRows();
+    this.#keep();
   }
 
   get #ready() {
@@ -141,7 +163,7 @@ export class PairHeights {
 
   #instruction() {
     const [first, second] = this.views;
-    if (!first) return 'Put the objects on the grid, then take picture 1.';
+    if (!first) return 'Put the objects on the grid, then take picture 1. Or open a saved session.';
     if (this.locating) return 'Looking for the grid…';
     if (!second) return 'Without touching the objects, move the camera about 100 mm sideways and take picture 2. Or choose another camera.';
     for (const [index, view] of this.views.entries()) {
@@ -166,6 +188,7 @@ export class PairHeights {
 
   #unmatch() {
     this.run = null;
+    this.restoring = null;
     this.pending = null;
     this.points = [];
     this.spots = [];
@@ -182,6 +205,8 @@ export class PairHeights {
     } catch (error) {
       return this.#message(error.message, true);
     }
+    // With heights already measured, a new picture 1 begins a new pair.
+    if (this.#branch(newSession()) && index === 0) this.#clear(1);
     this.#show(index, { ...picture, clicks: [], camera: null });
     this.byHand = false;
     this.#unmatch();
@@ -264,37 +289,185 @@ export class PairHeights {
     take.textContent = `Retake picture ${index + 1}`;
   }
 
-  #save() {
-    const count = (id) => ($(id).validity.valid ? Number($(id).value) : null);
-    const text = writeExample({
-      views: this.views, points: this.points, columns: count('pair-columns'), rows: count('pair-rows'),
-      square: parseLength($('pair-square').value, this.getUnit()),
-    });
-    const time = new Date().toISOString().slice(0, 19).replaceAll(':', '');
-    download(text, 'application/json', `da3d-heights-${time}.json`);
+  #clear(index) {
+    this.views[index] = null;
+    const { canvas, take } = this.sides[index];
+    canvas.width = canvas.width; // Setting the size wipes the picture.
+    take.textContent = `Take picture ${index + 1}`;
   }
 
-  /** Open a saved example and work its heights out again from the pictures. */
-  async #load(file) {
-    const run = {};
-    this.run = run;
+  // --- Sessions: the pictures and measurements save themselves in this browser. ---
+
+  #text(saved) {
+    // Matched counts, because the boxes may already hold the next ones.
+    const grid = this.#ready ? this.matched : {
+      columns: null, rows: null, ...this.#counts(), square: parseLength($('pair-square').value, this.getUnit()),
+    };
+    return writeExample({ name: this.session.name, saved, views: this.views, points: this.points, ...grid });
+  }
+
+  #keep() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.#flush(), SAVE_DELAY);
+  }
+
+  /** Save now, if anything changed. */
+  async #flush() {
+    clearTimeout(this.saveTimer);
+    if (this.restoring || !this.views.every(Boolean)) return;
+    const text = this.#text('');
+    if (text === this.savedText) return;
+    this.savedText = text;
+    const { session } = this;
+    const changed = Date.now();
+    try {
+      await writeSession(
+        { id: session.id, name: session.name, changed, heights: this.points.length }, this.#text(new Date(changed).toISOString()),
+      );
+      session.stored = true;
+      navigator.storage?.persist?.(); // Ask the browser not to clear this when the disk fills up.
+      if (this.session === session) this.#showSaved(`Saved in this browser, ${shortTime(changed)}`);
+    } catch {
+      if (this.session === session) {
+        this.savedText = '';
+        this.#showSaved('Not saved: this browser would not store it. Use Save to file.', true);
+      }
+    }
+    await this.#listSessions();
+  }
+
+  #showSaved(text, isError = false) {
+    $('session-saved').textContent = text;
+    $('session-saved').classList.toggle('error', isError);
+  }
+
+  async #listSessions() {
+    let sessions = [];
+    try {
+      sessions = await listSessions();
+    } catch { /* Nothing can be stored here; saving says so. */ }
+    const options = sessions.map(({ id, name, changed, heights }) => (
+      new Option(`${name || 'No name'} (${shortTime(changed)}, ${heights} ${heights === 1 ? 'height' : 'heights'})`, id)));
+    $('session-list').replaceChildren(new Option(sessions.length ? 'Choose…' : 'None yet', ''), ...options);
+    this.#showSession();
+  }
+
+  #showSession() {
+    const { id, name, stored } = this.session;
+    if ($('session-name').value !== name) $('session-name').value = name;
+    $('session-list').value = stored ? id : '';
+    $('session-delete').disabled = !stored;
+  }
+
+  #useSession(session) {
+    this.session = session;
+    this.savedText = '';
+    this.kept = '';
+    this.#showSaved('');
+    this.#showSession();
+  }
+
+  /** Before measured heights are cleared, leave them in their own session and carry on in another. */
+  #branch(next = newSession(`${this.session.name} (2)`)) {
+    if (!this.points.length) return false;
+    this.#flush();
+    const { name } = this.session;
+    this.#useSession(next);
+    this.kept = name;
+    return true;
+  }
+
+  #startNew() {
+    this.#useSession(newSession());
+    this.#clear(0);
+    this.#clear(1);
+    this.byHand = false;
+    this.#unmatch();
+  }
+
+  async #deleteSession() {
+    const { id, name } = this.session;
+    if (!confirm(`Delete “${name}”, with its pictures and heights?`)) return;
+    clearTimeout(this.saveTimer);
+    try {
+      await removeSession(id);
+    } catch {
+      return this.#message('The session could not be deleted.', true);
+    }
+    if (this.session.id === id) this.#startNew();
+    await this.#listSessions();
+  }
+
+  #saveFile() {
+    const time = new Date().toISOString();
+    download(this.#text(time), 'application/json', `da3d-heights-${time.slice(0, 19).replaceAll(':', '')}.json`);
+  }
+
+  /** Add a saved file to the sessions, then open it from there. */
+  async #openFile(file) {
+    const session = { ...newSession(file.name.replace(/\.json$/i, '')), stored: true };
+    let text;
     let example;
     try {
-      example = await readExample(await file.text());
+      text = await file.text();
+      example = await readExample(text);
     } catch {
-      return this.#message(`${file.name} is not a saved two-picture example.`, true);
+      return this.#message(`${file.name} is not a saved measurement session.`, true);
     }
-    if (this.run !== run) return; // The user did something else meanwhile.
-    const { views, points, columns, rows, square } = example;
+    // The page's own file names are only a time.
+    session.name = example.name || (file.name.startsWith('da3d-heights-') ? `Session ${shortTime(example.saved)}` : session.name);
+    try {
+      await writeSession({ id: session.id, name: session.name, changed: example.saved, heights: example.points.length }, text);
+    } catch {
+      session.stored = false; // It can still be opened.
+    }
+    await this.#restore(example, session);
+    await this.#listSessions();
+  }
+
+  async #openSession(id) {
+    if (!id) return this.#showSession();
+    await this.#flush();
+    const name = (await listSessions()).find((session) => session.id === id)?.name ?? '';
+    let example;
+    try {
+      example = await readExample(await readSession(id));
+    } catch {
+      this.#showSession();
+      return this.#message('That session could not be opened.', true);
+    }
+    await this.#restore(example, { id, name, stored: true });
+  }
+
+  /** Show a saved session, and work its heights out again from the pictures. */
+  async #restore({ views, points, columns, rows, square }, session) {
+    this.#flush();
+    // Anything that goes wrong or interrupts this carries on in a copy, so the saved session stays whole.
+    this.#useSession(newSession(`${session.name} (copy)`));
     $('pair-columns').value = columns ?? '';
     $('pair-rows').value = rows ?? '';
     $('pair-square').value = square ? this.#squareText(square) : '';
     views.forEach((view, index) => this.#show(index, view));
+    this.byHand = false;
     this.#unmatch();
-    if (!columns || !rows || !square || views.some((view) => view.clicks.length < 4)) return;
+    const run = {};
+    this.restoring = run;
+    const lost = columns && rows && square && views.every((view) => view.clicks.length === 4)
+      ? await this.#restorePoints(views, points) : points.map(({ name }) => name);
+    if (this.restoring !== run) return; // The user did something else meanwhile.
+    if (!lost?.length) this.#useSession(session);
+    this.savedText = this.#text(''); // Opening it changed nothing.
+    this.restoring = null;
+    if (lost?.length) {
+      this.#message(`These heights could not be worked out again: ${lost.join(', ')}. `
+        + `“${session.name}” is unchanged; open it again to retry.${$('pair-message').classList.contains('error') ? ` ${$('pair-message').textContent}` : ''}`, true);
+    } else if (this.#ready) this.refresh();
+  }
+
+  /** Returns the names of points that could not be restored. */
+  async #restorePoints(views, points) {
     await this.#match();
-    if (!this.#ready || this.views[0] !== views[0] || this.views[1] !== views[1]) return;
-    const lost = [];
+    if (!this.#ready || this.views.some((view, index) => view !== views[index])) return points.map(({ name }) => name);
     const items = points.map(({ pixels, from = null }) => {
       const result = from === null && triangulate(views[0].camera, pixels[0], views[1].camera, pixels[1]);
       return result && result.mismatch <= MAX_MISMATCH ? { pixels, ...result } : null;
@@ -304,10 +477,8 @@ export class PairHeights {
     });
     points.forEach(({ name, actual }, index) => {
       if (items[index]) this.points.push(Object.assign(items[index], { id: this.nextId++, name, actual }));
-      else lost.push(name);
     });
-    this.refresh();
-    if (lost.length) this.#message(`These saved points no longer match between the pictures: ${lost.join(', ')}.`, true);
+    return points.filter((_, index) => !items[index]).map(({ name }) => name);
   }
 
   #position(index, event) {
@@ -341,6 +512,7 @@ export class PairHeights {
   #add(pixels, result) {
     this.pending = null;
     this.notice = '';
+    this.kept = '';
     let item = this.points.find((point) => apart(point.pixels[0], pixels[0]) < 0.5);
     if (!item) {
       const id = this.nextId++;
@@ -430,6 +602,7 @@ export class PairHeights {
     if (error) return this.#message(error, true);
     this.views.forEach((view, index) => { view.clicks = onGrid(view.clicks, replies[index].camera, square); });
     this.#remember(square);
+    this.matched = { columns: null, rows: null, ...this.#counts(), square };
     this.#useCameras(replies);
   }
 
@@ -606,7 +779,7 @@ export class PairHeights {
       const name = document.createElement('input');
       name.value = item.name;
       name.ariaLabel = `Name of height ${item.id}`;
-      name.oninput = () => { item.name = name.value; };
+      name.oninput = () => { item.name = name.value; this.#keep(); };
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Delete';
@@ -637,6 +810,7 @@ export class PairHeights {
         item.actual = parseLength(actual.value, unit);
         actual.setAttribute('aria-invalid', Boolean(actual.value.trim()) && !item.actual);
         compare();
+        this.#keep();
       };
       compare();
       for (const content of [

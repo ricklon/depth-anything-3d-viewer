@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: recognise the mat in new pictures, so the grid corners only need clicking once
 - Browser UI: correct a camera's focal length from one height measured by hand
 - Browser UI: give a plain spot the height of a measured point on the same surface
-- Browser UI: save a two-picture example, reopen it later and compare with heights measured by hand
+- Browser UI: two-picture measurement sessions save themselves, can be reopened later or moved as files, and compare with heights measured by hand
 - Point cloud visualization mode alongside mesh mode
 - `--display-mode` CLI argument to choose between 'mesh' and 'pointcloud'
 - Point cloud support in all 3D viewer commands (view3d, webcam3d, screen3d-viewer)

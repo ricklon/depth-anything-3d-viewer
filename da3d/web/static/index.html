@@ -88,6 +88,15 @@
     </section>
 
     <section id="pair" hidden aria-labelledby="pair-title">
+      <div id="session-bar">
+        <label>Session <input id="session-name" type="text" maxlength="80" autocomplete="off"></label>
+        <button id="session-new" type="button">New session</button>
+        <label>Saved sessions <select id="session-list"></select></label>
+        <button id="session-delete" type="button" disabled>Delete session</button>
+        <button id="pair-save" type="button" disabled>Save to file</button>
+        <button id="pair-load" type="button">Open file</button>
+        <output id="session-saved"></output>
+      </div>
       <div class="pair-views">
         <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 1"></svg><button type="button">Take picture 1</button></div>
         <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 2"></svg><button type="button">Take picture 2</button></div>
@@ -100,14 +109,12 @@
         <label>Size of one square <input id="pair-square" type="text" size="8"></label>
         <button id="pair-submit" class="primary" disabled>Match grids</button>
         <button id="pair-restart" type="button">Click corners again</button>
-        <button id="pair-save" type="button" disabled>Save example</button>
-        <button id="pair-load" type="button">Open example</button>
         <button id="pair-close" type="button">Close</button>
         <p id="pair-message" role="status"></p>
         <div id="pair-legend" hidden>0 mm <span class="scale"></span> <span id="pair-highest"></span> <span id="pair-under"></span>
           <span>Shift-click to match a point by hand.</span></div>
       </form>
-      <input id="pair-file" type="file" accept=".json,application/json" hidden aria-label="Saved example">
+      <input id="pair-file" type="file" accept=".json,application/json" hidden aria-label="Saved session file">
       <div id="pair-results" hidden>
         <table>
           <thead><tr><th>#</th><th>Name</th><th>Height above grid</th><th title="How far the height moves if a click is one pixel off">1-pixel error</th><th>Measured by hand</th><th>Off by</th><th>X, Y from corner 1</th>

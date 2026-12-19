@@ -1,20 +1,23 @@
-// Two-picture examples as files: both pictures, the clicks and the grid size.
+// A measurement session as text: both pictures, the clicks, the grid size and the measured points.
 const FORMAT = 'da3d-heights';
 
 const isPixel = (at) => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite);
 const isCount = (value) => value === null || (Number.isInteger(value) && value >= 1 && value <= 60);
 
-export function writeExample({ views, points, columns, rows, square }) {
+export function writeExample({ name, saved, views, points, columns, rows, square }) {
   return JSON.stringify({
     format: FORMAT,
     version: 1,
-    saved: new Date().toISOString(),
+    name,
+    saved,
     columns,
     rows,
     square, // Metres, like every other length here.
-    views: views.map(({ canvas, source, focal, clicks }) => ({
-      source, focal, clicks, picture: canvas.toDataURL('image/png'),
-    })),
+    views: views.map((view) => {
+      view.picture ??= view.canvas.toDataURL('image/png'); // Slow, so only once.
+      const { source, focal, clicks, picture } = view;
+      return { source, focal, clicks, picture };
+    }),
     points: points.map(({ name, pixels, actual, from }) => ({
       name, pixels, actual: actual ?? null, from: from ? points.indexOf(from) : null, // Whose height it shares.
     })),
@@ -34,7 +37,7 @@ async function readPicture(url) {
 
 /** Throws if the text is not a complete example. */
 export async function readExample(text) {
-  const { format, version, columns, rows, square, views, points } = JSON.parse(text);
+  const { format, version, name: title, saved, columns, rows, square, views, points } = JSON.parse(text);
   const valid = format === FORMAT && version === 1 && isCount(columns) && isCount(rows)
     && (square === null || (Number.isFinite(square) && square > 0))
     && views.length === 2 && views.every(({ focal, clicks, picture }) => focal > 0 && Number.isFinite(focal)
@@ -45,9 +48,9 @@ export async function readExample(text) {
   if (!valid) throw new Error('Not an example');
   const canvases = await Promise.all(views.map(({ picture }) => readPicture(picture)));
   return {
-    columns, rows, square, points,
-    views: views.map(({ source, focal, clicks }, index) => ({
-      canvas: canvases[index], source: String(source), focal, clicks, camera: null,
+    name: typeof title === 'string' ? title : '', saved: Date.parse(saved) || Date.now(), columns, rows, square, points,
+    views: views.map(({ source, focal, clicks, picture }, index) => ({
+      canvas: canvases[index], picture, source: String(source), focal, clicks, camera: null,
     })),
   };
 }

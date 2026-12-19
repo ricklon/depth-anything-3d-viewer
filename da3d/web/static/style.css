@@ -123,3 +123,8 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
 #pair-under { min-width: 150px; font-weight: 600; }
 #pair-results td:last-child { text-align: right; white-space: nowrap; }
 #pair-results input { width: 110px; }
+#session-bar { flex: none; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+#session-name { width: 200px; }
+#session-list { max-width: 300px; }
+#session-saved { color: var(--muted); font-size: 12px; }
+#session-saved.error { color: var(--error); }

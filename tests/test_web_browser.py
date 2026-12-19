@@ -577,6 +577,106 @@ def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
     expect(message).to_contain_text("1 that used its height")
 
 
+def test_sessions_save_themselves_and_can_be_returned_to(page, tmp_path):
+    shots = save_speckled_example(tmp_path)
+    for index, (picture, _) in enumerate(shots):
+        cv2.imwrite(str(tmp_path / f"{index}.png"), picture)
+    page.evaluate(
+        """localStorage.setItem('calibrations', JSON.stringify(
+            { '0.png': { scale: 1, focal: 456.75, normal: [0, 0, 1] } }))"""
+    )
+    place = """(svg, [x, y]) => {
+        const p = new DOMPoint(x + 0.5, y + 0.5).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+    }"""
+    message = page.locator("#pair-message")
+    saved = page.locator("#session-saved")
+    listed = page.locator("#session-list option")
+    rows = page.locator("#pair-rows-body tr")
+    name = page.locator("#session-name")
+
+    def reload():
+        page.reload()
+        expect(page.locator("body[data-ready]")).to_be_attached()
+        page.click("#pair-open")
+
+    def choose(text):
+        option = listed.filter(has_text=text)
+        page.select_option("#session-list", option.get_attribute("value"))
+
+    reload()
+    expect(listed).to_have_text(["None yet"])
+    page.set_input_files("#pair-file", tmp_path / "example.json")
+    expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
+    spot = page.locator(".pair-view svg").first.evaluate(place, shots[0][1][4].tolist())
+    page.mouse.click(*spot)
+    expect(rows).to_have_count(1)
+    name.fill("Shoe insert")
+    page.get_by_label("Name of height 1").fill("Arch")
+    page.get_by_label("Height 1 measured by hand").fill("30 mm")
+    expect(listed.filter(has_text="Shoe insert")).to_contain_text("1 height)")
+    expect(saved).to_contain_text("Saved in this browser")
+    height = rows.first.locator("td").nth(2).inner_text()
+    page.wait_for_timeout(500)
+
+    def check_insert():
+        expect(rows).to_have_count(1, timeout=20000)
+        expect(name).to_have_value("Shoe insert")
+        expect(page.get_by_label(re.compile("Name of height"))).to_have_value("Arch")
+        expect(page.get_by_label(re.compile("measured by hand"))).to_have_value("30.0 mm")
+        expect(rows.first.locator("td").nth(2)).to_have_text(height)
+        expect(page.locator("#session-list option:checked")).to_contain_text("Shoe insert")
+
+    # A reload loses nothing.
+    reload()
+    expect(rows).to_have_count(0)
+    choose("Shoe insert")
+    check_insert()
+
+    # Changing the grid, or taking a new picture, leaves measured heights in their session.
+    page.fill("#pair-columns", "4")
+    expect(message).to_contain_text("saved as “Shoe insert”")
+    expect(rows).to_have_count(0)
+    expect(name).to_have_value("Shoe insert (2)")
+    expect(listed).to_have_count(3)
+    choose("1 height)")
+    check_insert()
+    expect(page.locator("#pair-columns")).to_have_value("5")
+    page.set_input_files("#file", tmp_path / "0.png")
+    expect(page.locator("#stats")).to_contain_text("fps")
+    page.get_by_role("button", name="Retake picture 1").click()
+    expect(page.get_by_role("button", name="Take picture 2", exact=True)).to_be_visible()
+    expect(message).to_contain_text("saved as “Shoe insert”")
+    expect(name).to_have_value(re.compile("^Session "))
+
+    # A session that cannot be worked out again, such as with the server down, is not overwritten.
+    page.route("**/api/grid*", lambda route: route.fulfill(status=200, json={"error": "No grid."}))
+    choose("1 height)")
+    expect(message).to_contain_text("“Shoe insert” is unchanged")
+    page.wait_for_timeout(600)
+    page.unroute("**/api/grid*")
+    reload()
+    expect(listed.filter(has_text="1 height)")).to_have_count(1)
+    choose("1 height)")
+    check_insert()
+
+    # New session clears the page; deleting asks first and removes only the open session.
+    page.click("#session-new")
+    expect(page.get_by_role("button", name="Take picture 1", exact=True)).to_be_visible()
+    expect(page.locator("#session-delete")).to_be_disabled()
+    choose("1 height)")
+    check_insert()
+    page.click("#session-delete")  # Playwright answers no.
+    expect(listed).to_have_count(3)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.click("#session-delete")
+    expect(listed).to_have_count(2)
+    expect(rows).to_have_count(0)
+    page.wait_for_timeout(600)
+    reload()
+    expect(listed.filter(has_text="1 height)")).to_have_count(0)
+
+
 def test_the_grid_is_recognised_in_new_pictures(page, tmp_path):
     """After the corners are clicked once, new pictures need no clicks on the grid."""
     # Print on the mat, so that it can be told from any other grid.
