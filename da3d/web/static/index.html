@@ -109,12 +109,19 @@
         <label>Size of one square <input id="pair-square" type="text" size="8"></label>
         <button id="pair-submit" class="primary" disabled>Match grids</button>
         <button id="pair-restart" type="button">Click corners again</button>
+        <button id="scan-pick" type="button" aria-pressed="false" disabled>Scan an object</button>
+        <button id="scan-trace" type="button" aria-pressed="false" disabled>Trace an object</button>
         <button id="pair-close" type="button">Close</button>
         <p id="pair-message" role="status"></p>
         <div id="pair-legend" hidden>0 mm <span class="scale"></span> <span id="pair-highest"></span> <span id="pair-under"></span>
           <span>Shift-click to match a point by hand.</span></div>
       </form>
       <input id="pair-file" type="file" accept=".json,application/json" hidden aria-label="Saved session file">
+      <div id="scan-results" hidden>
+        <p id="scan-summary"></p>
+        <button id="scan-download" type="button">Download height map</button>
+        <button id="scan-remove" type="button">Remove scan</button>
+      </div>
       <div id="pair-results" hidden>
         <table>
           <thead><tr><th>#</th><th>Name</th><th>Height above grid</th><th title="How far the height moves if a click is one pixel off">1-pixel error</th><th>Measured by hand</th><th>Off by</th><th>X, Y from corner 1</th>

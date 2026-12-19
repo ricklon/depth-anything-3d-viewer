@@ -21,11 +21,13 @@ from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
 from da3d.web.locate import locate_block
 from da3d.web.match import View, find_spots
 from da3d.web.protocol import encode_depth
+from da3d.web.scan import ScanError, scan_object
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_MESSAGE_BYTES = 4 * 1024 * 1024
 MAX_FRAME_SIDE = 1920
 INPUT_SIZES = (280, 392, 518)
+MAX_OUTLINE = 5000
 CLOSE_REPLACED = 4001
 CLOSE_FORBIDDEN = 4003
 
@@ -98,6 +100,23 @@ def _decode_frame(data: bytes) -> np.ndarray:
     return frame
 
 
+def _parse_pair(body: bytes) -> tuple[dict, list[np.ndarray], list[View]]:
+    """Two pictures and their cameras, and the rest of the request."""
+    data = json.loads(body)
+    frames = [_decode_frame(base64.b64decode(text)) for text in data["pictures"]]
+    views = [View.from_dict(camera) for camera in data["cameras"]]
+    if len(frames) != 2 or len(views) != 2:
+        raise ValueError("Two pictures are needed")
+    return data, frames, views
+
+
+def _parse_pixels(values, count: int, frame: np.ndarray) -> np.ndarray:
+    pixels = np.array(values, float).reshape(count, 2)
+    if not (pixels >= -0.5).all() or not (pixels < frame.shape[1::-1]).all():
+        raise ValueError("A pixel is outside the picture")
+    return pixels
+
+
 async def _read_body(request: Request, limit: int) -> bytes:
     body = bytearray()
     async for chunk in request.stream():
@@ -114,6 +133,7 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     service = DepthService(load_estimator)
     active: WebSocket | None = None
+    scanning = asyncio.Lock()
 
     @app.middleware("http")
     async def add_security_headers(request, call_next):
@@ -187,19 +207,44 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
             raise HTTPException(403)
         body = await _read_body(request, 3 * MAX_MESSAGE_BYTES)
         try:
-            data = json.loads(body)
-            frames = [_decode_frame(base64.b64decode(text)) for text in data["pictures"]]
-            views = [View.from_dict(camera) for camera in data["cameras"]]
+            data, frames, views = _parse_pair(body)
             near = data.get("near")
             if near is not None:
-                near = np.array(near, float).reshape(2)
-                if not (near >= 0).all() or not (near < frames[0].shape[1::-1]).all():
-                    raise ValueError("The click is outside the picture")
-            if len(frames) != 2 or len(views) != 2:
-                raise ValueError("Two pictures are needed")
+                near = np.maximum(_parse_pixels(near, 1, frames[0])[0], 0)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
             raise HTTPException(400, "Malformed match request") from error
         return {"spots": await run_in_threadpool(find_spots, frames, views, near)}
+
+    @app.post("/api/scan")
+    async def post_scan(request: Request) -> dict:
+        """Height map of the object at a click or inside an outline. Failures return an error."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 3 * MAX_MESSAGE_BYTES)
+        try:
+            data, frames, views = _parse_pair(body)
+            near, outline = data.get("near"), data.get("outline")
+            if outline is not None:
+                if not 3 <= len(outline) <= MAX_OUTLINE:
+                    raise ValueError("Not an outline")
+                outline = _parse_pixels(outline, len(outline), frames[0])
+            else:
+                near = np.maximum(_parse_pixels(near, 1, frames[0])[0], 0)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+            raise HTTPException(400, "Malformed scan request") from error
+        try:
+            async with scanning:  # Each scan needs a few hundred megabytes.
+                scan = await run_in_threadpool(scan_object, frames, views, near, outline)
+        except ScanError as error:
+            return {"error": str(error)}
+        rows, width = scan["heights"].shape
+        heights, measured = scan["heights"].astype("<f4"), scan["measured"].astype(np.uint8)
+        return scan | {
+            "rows": rows,
+            "width": width,
+            "heights": base64.b64encode(heights.tobytes()).decode(),
+            "measured": base64.b64encode(measured.tobytes()).decode(),
+        }
 
     @app.websocket("/ws")
     async def depth_socket(websocket: WebSocket) -> None:

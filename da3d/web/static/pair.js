@@ -1,6 +1,7 @@
 // Measure heights above a grid from two pictures, without using the depth model.
 import { readExample, writeExample } from './example.js';
 import { toCsv } from './measure.js';
+import { base64, heightHue, paintScan, readScan, scanObject } from './scan.js';
 import { listSessions, readSession, removeSession, writeSession } from './sessions.js';
 import { distanceBetween, guideLine, pointAtHeight, project, triangulate } from './triangulate.js';
 import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
@@ -11,6 +12,7 @@ const MAX_MISMATCH = 4; // Pixels; clicks that disagree by more are probably dif
 const MIN_KNOWN_HEIGHT = 0.02; // Metres; a click error on anything lower would spoil the focal length.
 const MAX_FOCAL_CHANGE = 1.25;
 const SPOT_REACH = 6; // Pixels from a click to a coloured point.
+const CLOSE_REACH = 8; // Pixels from the first traced point that finish the outline.
 const SAVE_DELAY = 300; // Milliseconds, so that typing does not save every letter.
 const $ = (id) => document.getElementById(id);
 
@@ -20,8 +22,6 @@ function shape(tag, attributes, text = '') {
   node.textContent = text;
   return node;
 }
-
-const base64 = (canvas) => canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
 
 /** Move rough corners to the exact grid crossings, so that errors do not build up when they are reused. */
 const onGrid = (corners, camera, square) => corners.map((corner) => {
@@ -80,6 +80,11 @@ export class PairHeights {
     this.locating = 0;
     this.notice = ''; // The result of calibrating, until the next point.
     this.nextId = 1;
+    this.mode = ''; // 'pick' or 'trace' while choosing an object to scan.
+    this.trace = [];
+    this.outline = null; // Of the scanned object. Saved, so that it can be scanned again.
+    this.scan = null; // Its heights.
+    this.scanRun = null; // Set while scanning.
     this.session = newSession();
     this.savedText = ''; // What was last saved, to notice changes.
     this.restoring = null; // Set while a session is opening: a half-opened one must not be saved.
@@ -105,6 +110,9 @@ export class PairHeights {
     };
     $('pair-close').onclick = () => this.close();
     $('pair-download').onclick = () => this.#download();
+    for (const mode of ['pick', 'trace']) $(`scan-${mode}`).onclick = () => this.#setMode(this.mode === mode ? '' : mode);
+    $('scan-remove').onclick = () => { this.#dropScan(); this.refresh(); };
+    $('scan-download').onclick = () => this.#downloadScan();
     $('pair-save').onclick = () => this.#saveFile();
     $('session-new').onclick = () => { this.#flush(); this.#startNew(); };
     $('session-delete').onclick = () => this.#deleteSession();
@@ -119,9 +127,14 @@ export class PairHeights {
       if (file) this.#openFile(file);
     };
     addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || !this.pending) return;
-      this.pending = null;
-      this.refresh();
+      if (event.key === 'Escape' && (this.pending || this.mode)) {
+        this.pending = null;
+        this.#setMode('');
+      }
+      if (event.key === 'Backspace' && this.trace.length && event.target.tagName !== 'INPUT') {
+        this.trace.pop();
+        this.refresh();
+      }
     });
   }
 
@@ -180,7 +193,14 @@ export class PairHeights {
         + 'Or, if you clicked an edge, click where the dashed line crosses it in picture 2. Esc cancels.';
     }
     if (this.pending) return 'Now click the same point in picture 2. It lies on the dashed line. Esc cancels.';
+    if (this.scanRun) return 'Scanning the object. This takes a few seconds…';
+    if (this.mode === 'pick') return 'In picture 1, click the middle of the object. If it touches something else, use Trace an object. Esc cancels.';
+    if (this.mode === 'trace') {
+      return this.trace.length < 3 ? 'In picture 1, click around the edge of the object. Esc cancels.'
+        : 'Keep going around the edge. Click the first point, or double-click, to finish. Backspace removes the last point.';
+    }
     if (this.notice) return this.notice;
+    if (this.scan) return 'Object scanned. Point at it in picture 1 to read its height, or click a mark to measure it exactly.';
     if (this.finding) return 'Grids matched. Looking for points to measure…';
     return `Grids matched. The camera moved ${formatLength(distanceBetween(first.camera, second.camera), this.getUnit())}. `
       + 'If the dashed block is not the same one in both pictures, press Click corners again. The grid is 0 mm. In picture 1, click a coloured point, or any corner or mark, to measure its height.';
@@ -194,6 +214,7 @@ export class PairHeights {
     this.spots = [];
     this.finding = false;
     this.notice = '';
+    this.#dropScan();
     for (const view of this.views) if (view) view.camera = null;
     this.refresh();
   }
@@ -222,7 +243,7 @@ export class PairHeights {
       const known = [];
       // The other picture shows the same objects, so it is the easier one to recognise.
       if (other?.clicks.length === 4) {
-        known.push({ picture: base64(other.canvas), corners: other.clicks, columns: 1, rows: 1, ...this.#counts() });
+        known.push({ picture: base64(other.canvas, 0.9), corners: other.clicks, columns: 1, rows: 1, ...this.#counts() });
       }
       const remembered = rememberedGrid();
       // Only if it is the same block as in the other picture.
@@ -235,7 +256,7 @@ export class PairHeights {
           const response = await fetch('/api/locate', {
             method: 'POST',
             body: JSON.stringify({
-              pictures: [grid.picture, base64(view.canvas)], corners: grid.corners, columns: grid.columns, rows: grid.rows,
+              pictures: [grid.picture, base64(view.canvas, 0.9)], corners: grid.corners, columns: grid.columns, rows: grid.rows,
             }),
           });
           if (response.ok) ({ corners } = await response.json());
@@ -273,7 +294,7 @@ export class PairHeights {
 
   #remember(square) {
     const [{ canvas, clicks }] = this.views;
-    const grid = { picture: base64(canvas), corners: clicks, ...this.#counts(), square };
+    const grid = { picture: base64(canvas, 0.9), corners: clicks, ...this.#counts(), square };
     try {
       localStorage.setItem('knownGrid', JSON.stringify(grid));
     } catch { /* No room: the corners will have to be clicked next time. */ }
@@ -303,7 +324,7 @@ export class PairHeights {
     const grid = this.#ready ? this.matched : {
       columns: null, rows: null, ...this.#counts(), square: parseLength($('pair-square').value, this.getUnit()),
     };
-    return writeExample({ name: this.session.name, saved, views: this.views, points: this.points, ...grid });
+    return writeExample({ name: this.session.name, saved, views: this.views, points: this.points, outline: this.outline, ...grid });
   }
 
   #keep() {
@@ -322,7 +343,7 @@ export class PairHeights {
     const changed = Date.now();
     try {
       await writeSession(
-        { id: session.id, name: session.name, changed, heights: this.points.length }, this.#text(new Date(changed).toISOString()),
+        { id: session.id, name: session.name, changed, heights: this.points.length, scanned: Boolean(this.outline) }, this.#text(new Date(changed).toISOString()),
       );
       session.stored = true;
       navigator.storage?.persist?.(); // Ask the browser not to clear this when the disk fills up.
@@ -346,8 +367,8 @@ export class PairHeights {
     try {
       sessions = await listSessions();
     } catch { /* Nothing can be stored here; saving says so. */ }
-    const options = sessions.map(({ id, name, changed, heights }) => (
-      new Option(`${name || 'No name'} (${shortTime(changed)}, ${heights} ${heights === 1 ? 'height' : 'heights'})`, id)));
+    const options = sessions.map(({ id, name, changed, heights, scanned }) => (
+      new Option(`${name || 'No name'} (${shortTime(changed)}, ${heights} ${heights === 1 ? 'height' : 'heights'}${scanned ? ', scan' : ''})`, id)));
     $('session-list').replaceChildren(new Option(sessions.length ? 'Choose…' : 'None yet', ''), ...options);
     this.#showSession();
   }
@@ -369,7 +390,7 @@ export class PairHeights {
 
   /** Before measured heights are cleared, leave them in their own session and carry on in another. */
   #branch(next = newSession(`${this.session.name} (2)`)) {
-    if (!this.points.length) return false;
+    if (!this.points.length && !this.outline) return false;
     this.#flush();
     const { name } = this.session;
     this.#useSession(next);
@@ -417,7 +438,7 @@ export class PairHeights {
     // The page's own file names are only a time.
     session.name = example.name || (file.name.startsWith('da3d-heights-') ? `Session ${shortTime(example.saved)}` : session.name);
     try {
-      await writeSession({ id: session.id, name: session.name, changed: example.saved, heights: example.points.length }, text);
+      await writeSession({ id: session.id, name: session.name, changed: example.saved, heights: example.points.length, scanned: Boolean(example.outline) }, text);
     } catch {
       session.stored = false; // It can still be opened.
     }
@@ -440,7 +461,7 @@ export class PairHeights {
   }
 
   /** Show a saved session, and work its heights out again from the pictures. */
-  async #restore({ views, points, columns, rows, square }, session) {
+  async #restore({ views, points, outline, columns, rows, square }, session) {
     this.#flush();
     // Anything that goes wrong or interrupts this carries on in a copy, so the saved session stays whole.
     this.#useSession(newSession(`${session.name} (copy)`));
@@ -455,13 +476,20 @@ export class PairHeights {
     const lost = columns && rows && square && views.every((view) => view.clicks.length === 4)
       ? await this.#restorePoints(views, points) : points.map(({ name }) => name);
     if (this.restoring !== run) return; // The user did something else meanwhile.
-    if (!lost?.length) this.#useSession(session);
+    if (outline && !this.#ready) lost.push('the scanned object');
+    if (!lost.length) {
+      this.#useSession(session);
+      this.outline = outline;
+    }
     this.savedText = this.#text(''); // Opening it changed nothing.
     this.restoring = null;
-    if (lost?.length) {
-      this.#message(`These heights could not be worked out again: ${lost.join(', ')}. `
+    if (lost.length) {
+      this.#message(`These could not be worked out again: ${lost.join(', ')}. `
         + `“${session.name}” is unchanged; open it again to retry.${$('pair-message').classList.contains('error') ? ` ${$('pair-message').textContent}` : ''}`, true);
-    } else if (this.#ready) this.refresh();
+    } else if (this.#ready) {
+      this.refresh();
+      if (outline) this.#scan({ outline });
+    }
   }
 
   /** Returns the names of points that could not be restored. */
@@ -500,6 +528,7 @@ export class PairHeights {
       if (view.clicks.length === 4) this.#locate();
       return;
     }
+    if (this.mode) return index ? this.#message('Choose the object in picture 1.', true) : this.#choose(at);
     if (index === 0) return event.shiftKey ? this.#matchByHand(at) : this.#measure(at);
     if (!this.pending) return this.#message('Click the point in picture 1 first.', true);
     const result = triangulate(this.views[0].camera, this.pending, view.camera, at);
@@ -529,6 +558,88 @@ export class PairHeights {
     return { pixels: [at, project(this.views[1].camera, point)], point, error: from.error, from };
   }
 
+  // --- Scanning: a height for every pixel of one object. ---
+
+  #setMode(mode) {
+    this.mode = mode;
+    this.trace = [];
+    this.pending = null;
+    this.notice = '';
+    this.refresh();
+  }
+
+  #dropScan() {
+    Object.assign(this, { mode: '', trace: [], outline: null, scan: null, scanRun: null });
+  }
+
+  #choose(at) {
+    if (this.mode === 'pick') return this.#scan({ near: at });
+    const { trace } = this;
+    const last = trace.at(-1);
+    const done = trace.length >= 3 && (apart(at, trace[0]) <= CLOSE_REACH || apart(at, last) < 2);
+    if (done) return this.#scan({ outline: trace });
+    if (!last || apart(at, last) >= 2) trace.push(at);
+    this.refresh();
+  }
+
+  /** Returns whether it worked. The earlier scan stays if it did not. */
+  async #scan(where) {
+    const run = {};
+    this.scanRun = run;
+    this.mode = '';
+    this.trace = [];
+    this.notice = '';
+    this.kept = '';
+    this.refresh();
+    let scan;
+    let problem = '';
+    try {
+      scan = await scanObject(this.views, where);
+    } catch (error) {
+      problem = error.message;
+    }
+    if (this.scanRun !== run) return false;
+    this.scanRun = null;
+    if (scan) {
+      this.scan = { ...scan, picture: paintScan(scan) };
+      this.outline = where.outline ?? scan.outline;
+    }
+    this.notice = problem; // Stays until the next action.
+    this.refresh();
+    if (problem) this.#message(problem, true);
+    return !problem;
+  }
+
+  #showScan() {
+    const { scan } = this;
+    const unit = this.getUnit();
+    $('scan-results').hidden = !scan;
+    for (const mode of ['pick', 'trace']) {
+      $(`scan-${mode}`).disabled = !this.#ready || Boolean(this.scanRun);
+      $(`scan-${mode}`).ariaPressed = String(this.mode === mode);
+    }
+    if (!scan) return;
+    const [length, width] = scan.size.map((side) => formatLength(side, unit));
+    const filled = Math.round(100 * (1 - scan.share));
+    $('scan-summary').textContent = `Scanned object: ${length} long, ${width} wide. Heights from ${formatLength(scan.low, unit)} `
+      + `to ${formatLength(scan.high, unit)} above the grid. ${filled}% was filled in from its surroundings (paler). `
+      + `A 1-pixel mismatch is ${formatLength(scan.pixel, unit)}.`;
+  }
+
+  #downloadScan() {
+    const { corner, width, heights, measured } = this.scan;
+    const unit = this.getUnit();
+    const round = (value) => toUnit(value, unit).toFixed(3);
+    const lines = [`x_${unit},y_${unit},height_${unit},measured`];
+    heights.forEach((height, index) => {
+      if (Number.isNaN(height)) return;
+      const pixel = [corner[0] + (index % width), corner[1] + Math.floor(index / width)];
+      const [x, y] = pointAtHeight(this.views[0].camera, pixel, height);
+      lines.push(`${round(x)},${round(y)},${round(height)},${measured[index]}`);
+    });
+    download(`${lines.join('\n')}\n`, 'text/csv', 'da3d-height-map.csv');
+  }
+
   #matchByHand(at) {
     this.pending = at;
     this.refresh();
@@ -536,7 +647,7 @@ export class PairHeights {
 
   /** Spots the server can see in both pictures: all of them, or the one at a click. */
   async #findSpots(near = null) {
-    const pictures = this.views.map(({ canvas }) => canvas.toDataURL('image/jpeg', 0.95).split(',')[1]);
+    const pictures = this.views.map(({ canvas }) => base64(canvas, 0.95));
     const response = await fetch('/api/match', {
       method: 'POST', body: JSON.stringify({ pictures, cameras: this.views.map(({ camera }) => camera), near }),
     });
@@ -679,6 +790,7 @@ export class PairHeights {
     }
     this.#useCameras(best.replies);
     for (const point of this.points.filter(({ from }) => from)) Object.assign(point, this.#level(point.pixels[0], point.from));
+    if (this.outline) this.#scan({ outline: this.outline }); // With the corrected cameras.
     const saved = this.saveFocal(views[0].source, views[0].focal, views[0].canvas);
     const percent = (best.change - 1) * 100;
     this.notice = `Focal length changed by ${percent < 0 ? '−' : '+'}${Math.abs(percent).toFixed(1)}% to match point ${item.id}`
@@ -694,6 +806,7 @@ export class PairHeights {
       if (index === step) item.setAttribute('aria-current', 'step');
       else item.removeAttribute('aria-current');
     });
+    this.#showScan();
     this.#drawLegend();
     const top = this.#highest;
     $('pair-submit').disabled = !this.views.every((view) => view?.clicks.length === 4) || this.#ready;
@@ -709,10 +822,22 @@ export class PairHeights {
           shape('text', { x: cx + size, y: cy - size / 2, 'font-size': size * 2.4 }, text),
         );
       };
-      for (const { pixels, height } of this.spots) {
+      if (this.scan && index === 0) {
+        const { corner: [x, y], width, rows, picture, outline } = this.scan;
+        nodes.push(
+          shape('image', { href: picture, x, y, width, height: rows }),
+          shape('polygon', { points: outline.map((at) => `${at[0] + 0.5},${at[1] + 0.5}`).join(' '), class: 'outline' }),
+        );
+      }
+      if (index === 0 && this.trace.length) {
+        nodes.push(shape('path', { d: `M${this.trace.map(([x, y]) => `${x + 0.5} ${y + 0.5}`).join('L')}`, class: 'trace' }));
+        for (const [x, y] of this.trace) nodes.push(shape('circle', { cx: x + 0.5, cy: y + 0.5, r: size / 3, class: 'found' }));
+      }
+      // The map and a traced edge are easier to see without the coloured points.
+      for (const { pixels, height } of this.scan || this.trace.length ? [] : this.spots) {
         const [x, y] = pixels[index];
         // Blue on the grid, through green, to red at the highest point.
-        const hue = 240 * (1 - Math.min(1, Math.max(0, height / top)));
+        const hue = heightHue(height / top);
         nodes.push(shape('circle', { cx: x + 0.5, cy: y + 0.5, r: size / 2.5, class: 'spot', fill: `hsl(${hue} 100% 55%)` }));
       }
       if (view?.camera && !this.spots.length) {
@@ -733,23 +858,27 @@ export class PairHeights {
   }
 
   get #highest() {
+    if (this.scan) return this.scan.high;
     return Math.max(0.01, ...this.spots.map(({ height }) => height));
   }
 
   #drawLegend(under = null) {
     const unit = this.getUnit();
-    $('pair-legend').hidden = !this.spots.length;
+    $('pair-legend').hidden = !this.spots.length && !this.scan;
     $('pair-highest').textContent = formatLength(this.#highest, unit);
-    $('pair-under').textContent = under ? `This point: ${formatSigned(under.height, unit)}` : `${this.spots.length} points found`;
+    $('pair-under').textContent = under
+      ? `${this.scan ? 'Here' : 'This point'}: ${formatSigned(under.height, unit)}${under.measured === false ? ' (filled in)' : ''}`
+      : this.scan ? '' : `${this.spots.length} points found`;
   }
 
   #magnify(index, event) {
     const loupe = $('loupe');
     const at = this.#position(index, event);
-    this.#drawLegend(at && this.spots.filter(({ pixels }) => apart(pixels[index], at) <= SPOT_REACH)
+    if (this.scan) this.#drawLegend(at && index === 0 ? readScan(this.scan, at) : null);
+    else this.#drawLegend(at && this.spots.filter(({ pixels }) => apart(pixels[index], at) <= SPOT_REACH)
       .sort((a, b) => apart(a.pixels[index], at) - apart(b.pixels[index], at))[0]);
-    loupe.hidden = !at;
-    if (!at) return;
+    loupe.hidden = !at || Boolean(this.scan && !this.mode && !this.pending); // It would cover the map.
+    if (loupe.hidden) return;
     const context = loupe.getContext('2d');
     const span = loupe.width / ZOOM;
     context.imageSmoothingEnabled = false;

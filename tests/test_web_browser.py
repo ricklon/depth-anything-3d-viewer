@@ -8,13 +8,14 @@ import time
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
 pytest.importorskip("fastapi")
 playwright_api = pytest.importorskip("playwright.sync_api")
 
 import uvicorn  # noqa: E402
-from web_fakes import INFO, FakeEstimator, grid_picture  # noqa: E402
+from web_fakes import INFO, FakeEstimator, grid_picture, insert_pictures  # noqa: E402
 
 from da3d.web.server import create_app  # noqa: E402
 
@@ -675,6 +676,96 @@ def test_sessions_save_themselves_and_can_be_returned_to(page, tmp_path):
     page.wait_for_timeout(600)
     reload()
     expect(listed.filter(has_text="1 height)")).to_have_count(0)
+
+
+def test_an_object_is_scanned_by_a_click_or_a_traced_outline(page, tmp_path):
+    pictures, _, at, _ = insert_pictures()
+    corners = [grid_picture(660, tilt, 0.45, (640, 480), move=(x, 0))[1] for tilt, x in ((8, 0.05), (4, -0.05))]
+    (tmp_path / "insert.json").write_text(json.dumps({
+        "format": "da3d-heights", "version": 1, "columns": 5, "rows": 3, "square": 0.0254, "points": [],
+        "name": "Insert", "views": [
+            {
+                "source": "test", "focal": 660, "clicks": places[:4].tolist(),
+                "picture": "data:image/png;base64,"
+                + base64.b64encode(cv2.imencode(".png", picture)[1]).decode(),
+            }
+            for picture, places in zip(pictures, corners)
+        ],
+    }))
+    place = """(svg, [x, y]) => {
+        const p = new DOMPoint(x + 0.5, y + 0.5).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+    }"""
+    first = page.locator(".pair-view svg").first
+    message = page.locator("#pair-message")
+    summary = page.locator("#scan-summary")
+    here = page.locator("#pair-under")
+
+    def point(pixel):
+        return first.evaluate(place, [float(value) for value in pixel])
+
+    page.click("#pair-open")
+    expect(page.locator("#scan-pick")).to_be_disabled()
+    page.set_input_files("#pair-file", tmp_path / "insert.json")
+    expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
+
+    page.click("#scan-pick")
+    expect(page.locator("#scan-pick")).to_have_attribute("aria-pressed", "true")
+    page.mouse.click(*point([20, 460]))  # Bare mat.
+    expect(message).to_contain_text("Nothing raised", timeout=20000)
+    page.click("#scan-pick")
+    page.mouse.click(*point(at))
+    sizes = r"1(0[4-9]|1[0-4]) mm long, (5[5-9]|6[0-4])\.\d mm wide"
+    expect(summary).to_have_text(re.compile(sizes), timeout=20000)
+    expect(page.locator(".pair-view image")).to_have_count(1)
+    expect(page.locator(".pair-view .spot")).to_have_count(0)
+    page.mouse.move(*point(at))
+    expect(here).to_have_text(re.compile(r"^Here: \+(7|8)\.\d mm"))
+    expect(page.locator("#loupe")).to_be_hidden()
+    url = page.locator(".pair-view image").get_attribute("href")
+    painted = cv2.imdecode(
+        np.frombuffer(base64.b64decode(url.split(",")[1]), np.uint8), cv2.IMREAD_UNCHANGED
+    )
+    rows, columns = painted.shape[:2]
+    low, high = painted[rows // 2, columns // 2], painted[rows // 2, 6]
+    assert low[1] > low[2] and high[2] > low[2]  # Green or blue in the hollow, redder on the rim.
+    assert painted[0, 0, 3] == 0
+    with page.expect_download() as download:
+        page.click("#scan-download")
+    lines = download.value.path().read_text().splitlines()
+    assert lines[0] == "x_mm,y_mm,height_mm,measured"
+    rows = [[float(value) for value in line.split(",")] for line in lines[1:]]
+    assert len(rows) > 5000
+    assert max(row[0] for row in rows) - min(row[0] for row in rows) == pytest.approx(60, abs=5)
+
+    # It comes back with its session, without choosing the object again.
+    expect(page.locator("#session-list option:checked")).to_contain_text("0 heights, scan)")
+    page.wait_for_timeout(500)
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#pair-open")
+    option = page.locator("#session-list option").filter(has_text="Insert")
+    page.select_option("#session-list", option.get_attribute("value"))
+    expect(summary).to_have_text(re.compile(sizes), timeout=20000)
+
+    page.click("#scan-remove")
+    expect(summary).to_be_hidden()
+    expect(page.locator(".pair-view .spot").first).to_be_attached()
+    page.click("#scan-trace")
+    x, y = at
+    for corner in [(x - 20, y - 30), (x + 20, y - 30), (x + 20, y + 30), (x, y), (x - 20, y + 30)]:
+        page.mouse.click(*point(corner))
+    expect(message).to_contain_text("double-click")
+    page.keyboard.press("Backspace")
+    page.keyboard.press("Backspace")
+    page.mouse.click(*point((x - 20, y + 30)))
+    page.mouse.click(*point((x - 19, y - 29)))  # Close to the first point.
+    expect(summary).to_have_text(re.compile(r"(3[89]|4[0-3])\.\d mm long, 2[6-9]\.\d mm wide"), timeout=20000)
+    page.keyboard.press("Escape")
+    page.click("#scan-trace")
+    page.keyboard.press("Escape")
+    expect(page.locator("#scan-trace")).to_have_attribute("aria-pressed", "false")
+    expect(summary).to_be_visible()
 
 
 def test_the_grid_is_recognised_in_new_pictures(page, tmp_path):

@@ -21,7 +21,7 @@ async function begin(mode) {
   return (await database).transaction(['sessions', 'contents'], mode);
 }
 
-/** Newest first: { id, name, changed, heights }. */
+/** Newest first: { id, name, changed, heights, scanned }. */
 export async function listSessions() {
   const sessions = await settle((await begin('readonly')).objectStore('sessions').getAll());
   return sessions.sort((a, b) => b.changed - a.changed);

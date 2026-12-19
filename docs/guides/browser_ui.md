@@ -139,9 +139,34 @@ point with a caliper, type its height and press **Calibrate** beside it. This co
 and the saved calibration for that camera. Then check an object of a different height: the one you
 calibrated from will always look right.
 
+#### Scan a whole object
+
+A scan gives a height for every pixel of one object instead of the points you click.
+
+1. Match the grids as above.
+2. Press **Scan an object** and click the middle of it in picture 1. The page finds its outline from
+   its height and colour, and colours the object: blue is low, red is its highest part.
+3. If the outline is wrong, press **Trace an object** and click around the edge. Click the first point
+   again, or double-click, to finish. Trace objects that touch each other, because their outlines can
+   be joined. Backspace removes the last point.
+4. Point at the object to read a height. **Download height map** saves X, Y and height for every
+   pixel as CSV, with 1 under `measured`, or 0 where the height was filled in from around it.
+
+The object needs some print or texture. Paler areas matched nothing and were filled in, so do not
+trust detail there. If more than 80% would be filled in, the page refuses; add tape or pen marks.
+The last few pixels along every edge are always filled in, because they see object and grid mixed.
+
+Heights are of the top surface. Undersides, and walls that one camera cannot see, are missing. On a
+drawn insert-like shape with known heights, half of the heights were within 0.3 mm and 95% within
+3.5 mm, with the largest errors on the steep rim. Length and width were within 4 mm in 110 mm. Expect
+worse from real pictures.
+
+Moving the camera further makes heights finer. The summary shows how much one pixel of mismatch
+matters: at 450 mm away it was about 7 mm after a 45 mm move, and about 2 mm after 150 mm.
+
 #### Sessions
 
-A session is one pair of pictures with your grid clicks, heights and hand measurements. It saves
+A session is one pair of pictures with your grid clicks, heights, hand measurements and scan. It saves
 itself in this browser as you work, once both pictures are taken.
 
 - Type a name under **Session** so that you can find it again.
@@ -192,6 +217,7 @@ in the browser tab until you close it. The page loads nothing from the internet.
 
 ## Limits
 
+- A session keeps one scanned object. Scanning another replaces it.
 - One page can use the model at a time; a newer tab takes over.
 - Recording, two cameras at once, parallax and screen capture are only in the terminal commands.
 - Snapshots do not include measurement marks.

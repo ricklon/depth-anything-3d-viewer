@@ -128,3 +128,10 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
 #session-list { max-width: 300px; }
 #session-saved { color: var(--muted); font-size: 12px; }
 #session-saved.error { color: var(--error); }
+#scan-results { flex: none; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 0 14px 10px; }
+#scan-results[hidden] { display: none; }
+#scan-summary { margin: 0 auto 0 0; }
+#pair-form [aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.pair-view .outline { stroke: #fff; }
+.pair-view .trace { stroke: #fff; stroke-dasharray: 4 3; }
+.pair-view image { pointer-events: none; }
