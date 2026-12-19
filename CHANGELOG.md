@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `da3d ui`: browser interface with a camera selector, live controls and 3D view
 - Browser UI: a phone layout that shows one step, one picture and one large key at a time
 - Browser UI: on a phone, set up its camera from one tilted picture of the mat, drag to aim with a magnifier, and slide until picture 2 is kept automatically
+- Browser UI: installs as an app on a phone, which keeps a copy of the page and fetches the 3D library only for Live view
 - Browser UI: Match by hand, for touch screens without a Shift key
 - Browser UI: the Coachable Robots look, with day and night modes
 - `da3d ui --allow-host`: open the browser UI from your other devices through Tailscale Serve

@@ -14,7 +14,9 @@ export function nextStep(state) {
   if (state.locating) return step(2, 'Find the mat', 'Looking for the mat…', key('Looking…'), key('Start again', 'again'));
   if (!first) {
     if (!running) {
-      return step(1, 'Start the camera', 'Put the objects on the mat, with bare squares around them.', key('Start camera', 'start'));
+      return step(1, 'Start the camera', state.known
+        ? 'Put the objects on the mat, with bare squares around them.'
+        : 'Your browser will ask to use the camera. Choose Allow.', key('Start camera', 'start'));
     }
     if (!state.known) {
       return step(null, 'Set up this camera', 'Show only the mat, from a low angle: the far squares should look much smaller than the near ones.',

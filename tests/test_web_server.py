@@ -1,4 +1,7 @@
 import base64
+import json
+import re
+import shutil
 
 import cv2
 import numpy as np
@@ -11,6 +14,7 @@ from starlette.websockets import WebSocketDisconnect  # noqa: E402
 from web_fakes import INFO, FakeEstimator, grid_picture  # noqa: E402
 
 from da3d.estimators import DepthPrediction, DepthSemantics  # noqa: E402
+from da3d.web import server  # noqa: E402
 from da3d.web.protocol import FLAG_METRIC, HEADER, encode_depth  # noqa: E402
 from da3d.web.server import CLOSE_FORBIDDEN, CLOSE_REPLACED, create_app, host_name  # noqa: E402
 
@@ -208,3 +212,35 @@ def test_squares_are_counted_for_the_user_to_check(client, tilt):
     assert client.post("/api/count", json=body, headers={"origin": "http://evil.example"}).status_code == 403
     for bad in ({"corners": [[0, 0]]}, {"focal": 1}, {"picture": "x"}):
         assert client.post("/api/count", json={**body, **bad}).status_code == 400
+
+
+def test_files_are_compressed_for_slow_connections(client):
+    reply = client.get("/app.js", headers={"accept-encoding": "gzip"})
+    assert reply.headers["content-encoding"] == "gzip"
+
+
+def test_a_phone_is_told_to_keep_every_file_the_page_needs(client):
+    script = client.get("/sw.js")
+    assert script.headers["content-type"].startswith("text/javascript")
+    files = json.loads(re.search(r"const FILES = (.*);", script.text)[1])
+    assert {"/", "/app.js", "/phone.css", "/manifest.json", "/brand/cr.css"} <= set(files)
+    assert not any("three" in name for name in files)
+    for name in files:
+        assert client.get(name).status_code == 200
+
+
+def test_a_changed_file_makes_a_new_version(client, tmp_path, monkeypatch):
+    before = client.get("/sw.js").text
+    copy = tmp_path / "static"
+    shutil.copytree(server.STATIC_DIR, copy)
+    monkeypatch.setattr(server, "STATIC_DIR", copy)
+    assert client.get("/sw.js").text == before
+    (copy / "guide.js").write_text("// Changed.")
+    assert client.get("/sw.js").text != before
+
+
+def test_the_page_can_be_installed(client):
+    manifest = client.get("/manifest.json").json()
+    for icon in manifest["icons"]:
+        picture = cv2.imdecode(np.frombuffer(client.get(f"/{icon['src']}").content, np.uint8), 1)
+        assert f"{picture.shape[1]}x{picture.shape[0]}" == icon["sizes"]

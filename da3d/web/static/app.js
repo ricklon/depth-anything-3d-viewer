@@ -4,7 +4,6 @@ import { Measurements } from './measurements.js';
 import { PairHeights } from './pair.js';
 import { PhoneLayout } from './phone.js';
 import { decodeDepth } from './protocol.js';
-import { DepthScene } from './scene.js';
 import { allowSound, stayAwake } from './signal.js';
 import { FrameSource, frameScale } from './source.js';
 import { formatLength } from './units.js';
@@ -15,6 +14,7 @@ const query = new URLSearchParams(location.search);
 
 const source = new FrameSource();
 let scene = null;
+let loading3d = null;
 let info = { encoder: 'vits', relative: true, metric: true };
 let run = null; // The current session; null when stopped.
 let file = null;
@@ -110,6 +110,22 @@ const phone = new PhoneLayout({
   },
 });
 
+/** The 3D library is most of this page's size, so a phone fetches it only for Live view. */
+function load3d() {
+  loading3d ??= (async () => {
+    try {
+      const { DepthScene } = await import('./scene.js');
+      scene = new DepthScene($('view'));
+      applySettings();
+    } catch {
+      showStatus('3D is unavailable: its files did not arrive, or this browser has WebGL turned off. 2D depth still works.', true);
+      document.querySelector('input[value=depth]').checked = true;
+      applySettings();
+    }
+  })();
+  return loading3d;
+}
+
 // --- Messages ---------------------------------------------------------------
 
 function showStatus(text = '', isError = false) {
@@ -118,6 +134,9 @@ function showStatus(text = '', isError = false) {
 }
 
 function explain(error) {
+  if (error.name === 'NotAllowedError' && phone.active) {
+    return 'The camera is blocked. Allow it for this page (the icon beside the address), and for your browser in the phone’s settings. Then press Start camera.';
+  }
   const reasons = {
     NotAllowedError: 'Camera access is blocked. Allow the camera for this page in your browser, then press Start.',
     NotFoundError: 'That camera is not connected.',
@@ -220,6 +239,7 @@ async function start() {
 
 /** Measuring from two pictures needs only the camera, so on a phone the model is left alone then. */
 function useModelIfNeeded() {
+  if (!phone.active || !pair.active) load3d();
   const session = run;
   if (!session?.source) return; // start() gets here once the camera is open.
   if (phone.active && pair.active) {
@@ -435,6 +455,7 @@ async function snapshot() {
   const is3d = !isFlat();
   const canvas = is3d ? $('view') : $(`${view()}-view`);
   if (!latest) return showStatus('Start a source before saving a snapshot.', true);
+  if (is3d && !scene) return showStatus('3D is still loading. Try again in a moment.', true);
   if (is3d) scene.render(); // WebGL clears its image after each display refresh.
   canvas.toBlob((blob) => {
     const link = document.createElement('a');
@@ -519,22 +540,25 @@ $('file').addEventListener('change', async () => {
 });
 navigator.mediaDevices?.addEventListener('devicechange', listSources);
 
-try {
-  scene = new DepthScene($('view'));
-} catch {
-  showStatus('3D is unavailable because this browser has WebGL turned off. 2D depth still works.', true);
-  document.querySelector('input[value=depth]').checked = true;
-}
-info = await (await fetch('/api/info')).json();
-$('metric').disabled = !info.metric;
-if (!info.metric) $('metric').parentElement.title = 'The metric model is not downloaded. See MODELS.md.';
-if (!info.relative) showStatus('The depth model is not downloaded. Run: uv run da3d bootstrap', true);
+showStatus(); // Until here the page says that it is loading.
 await listSources();
 lastSource = $('source').value;
 loadCalibration();
-
 // ?source=<part of a camera name, or "pattern">&autostart=1 opens ready to go.
 const wanted = query.get('source')?.toLowerCase();
+if (phone.active && !wanted) pair.open(); // Measuring is what phones are for.
+else await load3d();
+phone.update();
+try {
+  info = await (await fetch('/api/info', { signal: AbortSignal.timeout(15000) })).json();
+} catch {
+  showStatus('This page cannot reach the computer that does the measuring. Check that “da3d ui” is running there and, on a phone, that Tailscale is connected. Then reload.', true);
+}
+$('metric').disabled = !info.metric;
+if (!info.metric) $('metric').parentElement.title = 'The metric model is not downloaded. See MODELS.md.';
+if (!info.relative) showStatus('The depth model is not downloaded. Run: uv run da3d bootstrap', true);
+applySettings();
+
 if (wanted) {
   if (wanted !== 'pattern' && ![...$('source').options].some((o) => o.value.startsWith('camera:') && o.value.length > 7)) {
     try { // Ask for access first so that cameras can be found by name.
@@ -547,7 +571,18 @@ if (wanted) {
   else showStatus(`No source matches “${wanted}”.`, true);
   if (match && query.has('autostart')) start();
 }
-// Measuring is what phones are for.
-if (phone.active && !wanted) pair.open();
-phone.update();
+
+// A phone keeps a copy of the page, so that it opens at once, and completely, on a poor connection.
+if (phone.active && navigator.serviceWorker) {
+  const isUpdate = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (isUpdate && !run && !pair.hasPicture(0)) location.reload(); // Nothing would be lost.
+  });
+  navigator.serviceWorker.register('sw.js').catch(() => {}); // Private windows do not allow it.
+}
+addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  $('install').hidden = false;
+  $('install').onclick = () => { event.prompt(); $('install').hidden = true; };
+});
 document.body.dataset.ready = 'true';

@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Depth Anything 3D – Live</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="brand/cr.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="phone.css">
@@ -25,7 +27,7 @@
   </header>
   <div class="cr-stripe"></div>
 
-  <p id="status" role="status"></p>
+  <p id="status" role="status">Loading… If this stays here, part of the page did not arrive. Reload it.</p>
 
   <main>
     <aside>
@@ -263,6 +265,7 @@
     <section id="more-camera"><h3>Camera</h3>
       <p id="camera-details"></p>
       <button id="camera-setup" class="cr-btn sm two-only" type="button">Set up this camera again</button>
+      <button id="install" class="cr-btn sm" type="button" hidden>Install as an app</button>
     </section>
     <section id="more-settings"><h3>Settings</h3></section>
   </dialog>

@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import re
 import threading
@@ -23,6 +24,7 @@ from fastapi import (
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import HTTPConnection
 
@@ -180,6 +182,29 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
+def _service_worker() -> str:
+    """The script that keeps a copy of the page on a phone, and the files it keeps.
+
+    Any change to a file changes the script, which is how browsers notice a new version.
+    """
+    files = {
+        path.relative_to(STATIC_DIR).as_posix(): path.read_bytes()
+        for path in sorted(STATIC_DIR.rglob("*")) if path.is_file()
+    }
+    version = hashlib.sha256()
+    for name, content in files.items():
+        version.update(f"{name} {len(content)} ".encode() + content)
+    # The 3D library is large, and measuring does without it.
+    kept = [
+        "/" if name == "index.html" else f"/{name}" for name in files
+        if not name.startswith("three/") and name not in ("scene.js", "sw.js") and not name.endswith(".txt")
+    ]
+    return (
+        f"const VERSION = {json.dumps(version.hexdigest()[:16])};\n"
+        f"const FILES = {json.dumps(kept)};\n" + files["sw.js"].decode()
+    )
+
+
 def host_name(text: str) -> str:
     """Check a name to answer to. Wildcards would let any website reach the app."""
     name = text.strip().lower()
@@ -198,6 +223,7 @@ def create_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     # Checking Host stops a remote site from reaching us by rebinding its DNS name.
     hosts = ["localhost", "127.0.0.1", *map(host_name, allow_hosts)]
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts, www_redirect=False)
     service = DepthService(load_estimator)
     active: WebSocket | None = None
@@ -208,6 +234,10 @@ def create_app(
         response = await call_next(request)
         response.headers.update(SECURITY_HEADERS)
         return response
+
+    @app.get("/sw.js")
+    def get_service_worker() -> Response:
+        return Response(_service_worker(), media_type="text/javascript")
 
     @app.get("/api/info")
     def get_info() -> dict:

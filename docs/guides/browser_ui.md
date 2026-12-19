@@ -53,6 +53,13 @@ The first measurement on a new phone should be something you know the height of.
 **Results**, in **Measured by hand**, and press **Calibrate**. One tilted picture gets the focal length
 close; a known height makes it exact.
 
+To open the page from an icon, use **Install as an app** under **More**, or your browser's own menu
+(**Add to Home Screen** on an iPhone). The phone keeps a copy of the page, so it opens on a poor
+connection too. Measuring still needs the computer that runs `da3d ui`.
+
+If the camera is blocked, allow it for the page (the icon beside the address) and for the browser in
+the phone's own settings.
+
 Turn off **Keep it automatically** under **More** to press **Keep this picture** yourself.
 **Keep sliding** carries on after a picture was kept, to improve on it.
 

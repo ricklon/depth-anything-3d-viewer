@@ -332,3 +332,49 @@ def test_the_camera_is_offered_when_the_browser_hides_it(browser, url):  # noqa:
     expect(page.locator("#source option").first).to_have_text(re.compile("fake", re.I))
     assert json.loads(page.evaluate("window.asked"))["video"]["facingMode"] == {"ideal": "environment"}
     context.close()
+
+
+def test_the_page_is_small_and_opens_without_a_connection(browser, url):  # noqa: F811
+    context = browser.new_context(**PHONE)
+    page = context.new_page()
+    got = []
+    page.on("requestfinished", lambda r: got.append((r.url, r.sizes()["responseBodySize"])))
+    page.goto(url)
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    assert not any("/three/" in name for name, _ in got)
+    assert sum(size for _, size in got) < 250_000
+
+    page.evaluate("navigator.serviceWorker.ready")
+    page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
+    context.set_offline(True)
+    page.reload()
+    expect(page.locator("#guide-title")).to_have_text("Start the camera")
+    assert page.locator("#source").input_value().startswith("camera:")
+    expect(page.locator("#status")).to_contain_text("cannot reach the computer")
+    context.close()
+
+
+def test_live_view_on_a_phone_fetches_the_3d_library(phone):
+    with phone.expect_response("**/three/three.module.js") as reply:
+        phone.locator("#phone-tabs").get_by_role("button", name="Live view").tap()
+    assert reply.value.ok
+
+
+def test_a_page_that_did_not_fully_arrive_says_so(browser, url):  # noqa: F811
+    context = browser.new_context(**PHONE)
+    page = context.new_page()
+    page.route("**/pair.js", lambda route: None)  # It never arrives.
+    page.goto(url, wait_until="commit")
+    expect(page.locator("#status")).to_contain_text("Reload it")
+    context.close()
+
+
+def test_a_blocked_camera_explains_where_to_allow_it(phone):
+    phone.evaluate(
+        """() => { navigator.mediaDevices.getUserMedia = async () => {
+            throw new DOMException('', 'NotAllowedError');
+        }; }"""
+    )
+    phone.locator("#bar-main").tap()
+    expect(phone.locator("#status")).to_contain_text("The camera is blocked. Allow it for this page")
+    expect(phone.locator("#bar-main")).to_have_text("Start camera")
