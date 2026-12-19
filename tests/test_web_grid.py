@@ -1,5 +1,8 @@
 """Grid calibration against pictures from a known camera."""
 
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pytest
 from web_fakes import grid_picture
@@ -114,3 +117,27 @@ def test_the_count_is_suggested_from_the_clicks(columns, rows):
         top_left + down * rows,
     ]
     assert suggest_count(picture, np.array(block), 470) == (columns, rows)
+
+
+def test_upright_picture_of_many_small_squares():
+    # Read the wrong way around, so many small squares also land on lines.
+    square = 0.01
+    ends = [(-7, -9), (10, -9), (10, 13), (-7, 13)]
+    picture, corners = grid_picture(
+        focal=500, tilt=38, distance=0.33, size=(480, 640), square=square,
+        marks=[(x * square, y * square, 0) for x, y in ends],
+    )
+
+    result = measure_grid(picture, corners[4:], 17, 22, square, focal=470)
+
+    assert result["focal"] == pytest.approx(500, rel=0.03)
+    assert result["tilt"] == pytest.approx(38, abs=1.5)
+
+
+def test_printable_grid_is_up_to_date():
+    path = Path(__file__).parents[1] / "tools/make_grid_card.py"
+    spec = importlib.util.spec_from_file_location("make_grid_card", path)
+    card = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(card)
+
+    assert card.TARGET.read_bytes() == card.make_pdf([card.card_page(), card.sheet_page()])

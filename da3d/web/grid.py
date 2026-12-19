@@ -11,6 +11,8 @@ MIN_CORNERS = 8
 MIN_SPACING = 8  # Pixels; closer grid lines cannot be told apart reliably.
 TILTED = 1.6  # How much a tilt may change the shape of a block of squares, for guessing its size.
 INLIER_PIXELS = 0.8
+MISSED = 2  # How strongly a count is marked down for the corners that it misses.
+LIKELY = 0.5  # Share of the best count's score that another count needs.
 MAX_RMS_PIXELS = 1.5  # A worse fit means the cells are not square, so the count is wrong.
 EXTEND = (0, 1, 2, 4, 6)  # Squares to search beyond the clicked block, a step at a time.
 # A camera looking straight down sees no perspective, so focal length is a guess.
@@ -139,6 +141,41 @@ def _fit_camera(grid, found, centre, focal, lens: bool, fixed: bool):
     return f, cv2.Rodrigues(rotation)[0], translation, rms, error
 
 
+def _attempts(gray, crossings, clicked, columns: int, rows: int) -> list:
+    """Look for the grid's corners in each way that the count and the clicks could be meant.
+
+    "Across" is ambiguous on a turned grid, and snapping can pick a stray mark.
+    """
+    attempts = []
+    for across, down in {(columns, rows), (rows, columns)}:
+        sides = np.linalg.norm(clicked - np.roll(clicked, -1, axis=0), axis=1)
+        spacing = min(sides[[0, 2]].min() / across, sides[[1, 3]].min() / down)
+        reach = min(gray.shape[1] / 40, spacing * 0.3)
+        for start in (clicked, _snap(gray, crossings, clicked, reach)):
+            typical = np.median([crossings[int(y), int(x)] for x, y in start])
+            strength = np.minimum(cv2.dilate(crossings, np.ones((5, 5))), typical)
+            attempts.append(_find_corners(gray, strength, start, across, down))
+    return attempts
+
+
+def _best_fit(attempts, centre, focal: float) -> tuple[np.ndarray, np.ndarray]:
+    """Choose the attempt with the most corners, among those that fit square cells about equally.
+
+    Small squares put a line near almost any place, so a count that is the wrong way around can
+    find as many corners as the right one. It fits far worse, even when focal is only a guess.
+    """
+    misfits = []
+    for grid, found, _ in attempts:
+        try:
+            misfits.append(_fit_camera(grid, found, centre, focal, lens=False, fixed=True)[3])
+        except (ValueError, cv2.error, np.linalg.LinAlgError):
+            misfits.append(np.inf)
+    good = [
+        attempt for attempt, misfit in zip(attempts, misfits) if misfit <= 2 * min(misfits) + 0.5
+    ]
+    return max(good, key=lambda attempt: (attempt[2], len(attempt[0])))[:2]
+
+
 def _camera_on_grid(clicks, block, focal, centre, rotation, translation, square) -> dict:
     """Describe the camera in axes fixed to the grid, so that two pictures can be compared.
 
@@ -193,26 +230,16 @@ def measure_grid(
     clicked = _clockwise(clicked)
     crossings = cv2.cornerMinEigenVal(cv2.GaussianBlur(gray, (3, 3), 0), 9)
 
-    # "Across" is ambiguous on a turned grid, and snapping can pick a stray mark, so try
-    # each way and keep the one that fits best.
-    attempts = []
-    for across, down in {(columns, rows), (rows, columns)}:
-        sides = np.linalg.norm(clicked - np.roll(clicked, -1, axis=0), axis=1)
-        spacing = min(sides[[0, 2]].min() / across, sides[[1, 3]].min() / down)
-        for start in (clicked, _snap(gray, crossings, clicked, min(width / 40, spacing * 0.3))):
-            typical = np.median([crossings[int(y), int(x)] for x, y in start])
-            strength = np.minimum(cv2.dilate(crossings, np.ones((5, 5))), typical)
-            attempts.append(_find_corners(gray, strength, start, across, down))
+    attempts = _attempts(gray, crossings, clicked, columns, rows)
     attempts = [attempt for attempt in attempts if attempt and len(attempt[0]) >= MIN_CORNERS]
     if not attempts:
         raise GridError(
             "The grid lines did not match. Check the number of squares, then start over and "
             "click closer to the corners."
         )
-    grid, found, _ = max(attempts, key=lambda attempt: (attempt[2], len(attempt[0])))
-
     centre = ((width - 1) / 2, (height - 1) / 2)
     start = max(width, height)
+    grid, found = _best_fit(attempts, centre, focal)
 
     def fit_fixed(value):
         return _fit_camera(grid, found, centre, value, lens=False, fixed=True)
@@ -277,8 +304,13 @@ def suggest_count(image: np.ndarray, corners, focal: float) -> tuple[int, int] |
     width, height = np.ptp(np.asarray(corners), axis=0)
     if min(sides.min(), width, height) < MIN_SPACING:
         return None
-    # A tilted block looks shorter than it is, so compare several shapes. Wrong counts can also
-    # land on some real lines, but the right one finds the most crossings.
+    gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    crossings = cv2.cornerMinEigenVal(cv2.GaussianBlur(gray, (3, 3), 0), 9)
+    try:
+        clicked = _clockwise(np.asarray(corners, np.float32))
+    except GridError:
+        return None
+    # A tilted block looks shorter than it is, so compare several shapes.
     ratio = max(width, height) / min(width, height)
     fits = []
     for shorter in range(12, 0, -1):
@@ -286,9 +318,22 @@ def suggest_count(image: np.ndarray, corners, focal: float) -> tuple[int, int] |
             count = (longer, shorter) if width >= height else (shorter, longer)
             if longer > MAX_SQUARES or min(width / count[0], height / count[1]) < 2 * MIN_SPACING:
                 continue
-            try:
-                found = measure_grid(image, corners, *count, 1.0, focal)
-            except GridError:
-                continue
-            fits.append((len(found["corners"]), count))
-    return max(fits)[1] if fits else None
+            expected = (longer + 1) * (shorter + 1)
+            found = [
+                len(attempt[0]) * (attempt[2] / expected) ** MISSED
+                for attempt in _attempts(gray, crossings, clicked, *count)
+                if attempt and len(attempt[0]) >= MIN_CORNERS
+            ]
+            if found:
+                fits.append((max(found), count))
+    # Wrong counts also land on some real lines, or on marks inside the squares, but they miss
+    # more of their own corners. Counts that skip lines miss none, but find fewer in all.
+    for score, count in sorted(fits, reverse=True):
+        if score < LIKELY * max(fits)[0]:
+            break
+        try:
+            measure_grid(image, corners, *count, 1.0, focal)
+        except GridError:
+            continue
+        return count
+    return None
