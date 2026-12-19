@@ -113,8 +113,10 @@
         <output id="session-saved"></output>
       </div>
       <div class="pair-views">
-        <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 1"></svg><button type="button">Take picture 1</button></div>
-        <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 2"></svg><button type="button">Take picture 2</button></div>
+        <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 1"></svg><div class="pair-buttons"><button type="button">Take picture 1</button></div></div>
+        <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 2"></svg>
+          <div class="pair-buttons"><button type="button">Take picture 2</button> <button id="pair-live" type="button">Use live camera</button>
+            <p id="live-moved" hidden><meter min="0" max="1" value="0" aria-label="How far the camera has moved"></meter> <output></output></p></div></div>
       </div>
       <form id="pair-form" class="panel-form" autocomplete="off">
         <h2 id="pair-title" hidden>Two pictures</h2>

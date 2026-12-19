@@ -52,7 +52,8 @@ const grid = new GridCalibration({ getCalibration, setCalibration, getUnit, show
 const pair = new PairHeights({
   getUnit,
   takePicture() {
-    if (!run || !source.draw) throw new Error('Press Start first.');
+    if (!run) throw new Error('Press Start first.');
+    if (!source.draw) throw Object.assign(new Error('The camera is still starting. Try again in a moment.'), { starting: true });
     const name = sourceName();
     const { focal, normal } = getCalibration(name);
     if (!normal) throw new Error('Close this and use Calibrate from grid for this camera first.');

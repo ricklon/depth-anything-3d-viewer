@@ -27,6 +27,7 @@ from starlette.requests import HTTPConnection
 
 from da3d.web.export import PARTS, SMOOTHING, export_scan
 from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
+from da3d.web.live import follow
 from da3d.web.locate import locate_block
 from da3d.web.match import View, find_spots
 from da3d.web.protocol import encode_depth
@@ -37,6 +38,7 @@ MAX_MESSAGE_BYTES = 4 * 1024 * 1024
 MAX_FRAME_SIDE = 1920
 INPUT_SIZES = (280, 392, 518)
 MAX_OUTLINE = 5000
+MAX_TRACKED = 40  # Points followed in a live picture; more would make it lag.
 CLOSE_REPLACED = 4001
 CLOSE_FORBIDDEN = 4003
 
@@ -124,6 +126,19 @@ def _parse_pixels(values, count: int, frame: np.ndarray) -> np.ndarray:
     if not (pixels >= -0.5).all() or not (pixels < frame.shape[1::-1]).all():
         raise ValueError("A pixel is outside the picture")
     return pixels
+
+
+def _parse_block(data: dict, picture: np.ndarray) -> tuple[np.ndarray, int, int]:
+    """Corners around a block of squares in picture, and its squares across and down."""
+    corners = np.array(data["corners"], float).reshape(4, 2)
+    if not (corners >= 0).all() or not (corners < picture.shape[1::-1]).all():
+        raise ValueError("The corners are outside the picture")
+    if cv2.contourArea(corners.astype(np.float32)) < 100:
+        raise ValueError("The corners do not form a block")
+    columns, rows = int(data["columns"]), int(data["rows"])
+    if not (1 <= columns <= MAX_SQUARES and 1 <= rows <= MAX_SQUARES):
+        raise ValueError("Too many squares")
+    return corners, columns, rows
 
 
 def _parse_export(body: bytes) -> dict:
@@ -225,18 +240,32 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
         try:
             data = json.loads(body)
             known, picture = [_decode_frame(base64.b64decode(text)) for text in data["pictures"]]
-            corners = np.array(data["corners"], float).reshape(4, 2)
-            if not (corners >= 0).all() or not (corners < known.shape[1::-1]).all():
-                raise ValueError("The corners are outside the picture")
-            if cv2.contourArea(corners.astype(np.float32)) < 100:
-                raise ValueError("The corners do not form a block")
-            columns, rows = int(data["columns"]), int(data["rows"])
-            if not (1 <= columns <= MAX_SQUARES and 1 <= rows <= MAX_SQUARES):
-                raise ValueError("Too many squares")
+            block = _parse_block(data, known)
         except (ValueError, TypeError, KeyError, OverflowError) as error:
             raise HTTPException(400, "Malformed locate request") from error
-        found = await run_in_threadpool(locate_block, known, corners, columns, rows, picture)
+        found = await run_in_threadpool(locate_block, known, *block, picture)
         return {"corners": None if found is None else found.tolist()}
+
+    @app.post("/api/live")
+    async def post_live(request: Request) -> dict:
+        """Find the live camera from the mat, and points of the first picture in its picture."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 3 * MAX_MESSAGE_BYTES)
+        try:
+            data = json.loads(body)
+            known, picture = [_decode_frame(base64.b64decode(text)) for text in data["pictures"]]
+            block = _parse_block(data, known)
+            square, focal = float(data["square"]), float(data["focal"])
+            if not 0 < square <= 10 or not 50 <= focal <= 10000:
+                raise ValueError("Not a square or focal length")
+            view = View.from_dict(data["camera"])
+            if len(data["points"]) > MAX_TRACKED:
+                raise ValueError("Too many points")
+            points = _parse_pixels(data["points"], len(data["points"]), known)
+        except (ValueError, TypeError, KeyError, OverflowError, AttributeError) as error:
+            raise HTTPException(400, "Malformed live request") from error
+        return await run_in_threadpool(follow, known, *block, square, focal, view, points, picture)
 
     @app.post("/api/match")
     async def post_match(request: Request) -> dict:

@@ -127,6 +127,28 @@ the camera moves, and the grid turns that shift into a height.
 6. Coloured points appear where the page found the same spot in both pictures: blue is on the grid,
    red is the highest. In picture 1, click one, or any other corner or mark, to add its height.
 
+#### Use the live camera as picture 2
+
+Instead of taking picture 2, press **Use live camera** after picture 1. The right side then shows the
+camera, and the page follows the mat to work out where the camera is.
+
+1. Slide the camera sideways without touching the objects. The bar beside **Keep this picture** shows how
+   far it has moved, out of the distance that gives good heights: a third of its height above the mat.
+2. Hold it still. The page only measures when the camera moves less than 5 mm between updates, because
+   moving pictures are blurred.
+3. Click corners or marks in picture 1. Their heights update, about once or twice a second, whenever you
+   hold still. **1-pixel error** shrinks as you slide further.
+4. Press **Keep this picture** when you are happy. The last steady picture becomes picture 2, the coloured
+   points appear, and the session saves itself. **Scan object**, **Trace object** and **Scan everything**
+   keep the picture for you.
+
+The mat must have something to recognise, such as numbers or a logo. If the page cannot see it, because a
+hand is in the way for example, the last heights stay until it can. The objects must stay where they were in
+picture 1; if one moves, take picture 1 again. **Use live camera** after keeping a picture carries on with the
+same points. At most 40 points are followed; older ones keep their last height.
+
+#### Leaving and finding points
+
 **Live view** in the toolbox leaves this mode. Your session stays as it is. All results are in one table,
 and **Download CSV** saves them together.
 
@@ -230,6 +252,7 @@ With one camera that you move by hand:
 
 - Calibrate once from a known height. Do it again only if a known object reads more than 2 mm off.
 - Take two new pictures for every new arrangement, and fit as many objects as you can into each pair.
+- Press **Use live camera** to see when you have moved far enough.
 - Slide the camera 100 to 150 mm sideways at about the same height. It need not return to the same spot.
 - Keep every object, and the same block of bare grid, in both pictures.
 - Include one object of known height as a check.

@@ -885,6 +885,124 @@ def test_the_grid_is_recognised_in_new_pictures(page, tmp_path):
     expect(message).to_contain_text("Picture 1: click")
 
 
+def test_the_live_camera_can_be_the_second_picture(page, tmp_path):
+    """Heights follow the camera as it moves, and a kept picture works like any other pair."""
+    print_ = [(-0.08, -0.06, 0.04, 0), (0.14, 0.01, 0.03, 0), (0.0, 0.085, 0.035, 0)]
+    tops = [*print_, (0.03, 0.082, 0.045, 0.03)]
+    marks = [(0.0525, 0.1045, 0.03), (0.14, 0.01, 0.0)]
+    shots = [
+        grid_picture(609, tilt, 0.3, (640, 480), move=(x, 0), tops=tops, marks=marks)
+        for tilt, x in ((10, 0.04), (9, 0.03), (7, -0.02), (6, -0.04))
+    ]
+    for index, (picture, _) in enumerate(shots):
+        cv2.imwrite(str(tmp_path / f"{index}.png"), picture)
+    blank = np.full((480, 640), 128, np.uint8)
+    cv2.imwrite(str(tmp_path / "4.png"), blank)
+    page.evaluate(
+        """localStorage.setItem('calibrations', JSON.stringify(Object.fromEntries([0, 1, 2, 3, 4].map(
+            (i) => [`${i}.png`, { scale: 1, focal: 456.75, normal: [0, 0, 1] }]))))"""
+    )
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#measure")
+    page.click("#pair-open")
+    message, hint = page.locator("#pair-message"), page.locator("#live-moved output")
+    live, rows = page.locator("#pair-live"), page.locator("#pair-rows-body tr")
+    sides = page.locator(".pair-view svg")
+    place = """(svg, [x, y]) => {
+        const p = new DOMPoint(x + 0.5, y + 0.5).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+    }"""
+
+    def point_camera(shot):
+        page.set_input_files("#file", tmp_path / f"{shot}.png")
+        expect(page.locator("#stats")).to_contain_text("fps")
+
+    def click(pixel):
+        page.mouse.click(*sides.first.evaluate(place, list(pixel)))
+
+    expect(live).to_be_disabled()
+    point_camera(0)
+    page.wait_for_timeout(300)
+    page.get_by_role("button", name="Take picture 1").click()
+    live.click()
+    page.fill("#pair-columns", "5")
+    page.fill("#pair-rows", "3")
+    for corner in shots[0][1][:4]:
+        click(corner)
+    page.click("#pair-submit")
+    expect(message).to_contain_text("slide the camera sideways", timeout=20000)
+    expect(page.locator("#height-open")).to_have_attribute("title", "Slide the camera sideways first.")
+    point_camera(1)
+    expect(hint).to_contain_text(re.compile(r"^1\d\.\d mm of .*Slide further"), timeout=20000)
+
+    point_camera(2)
+    expect(hint).to_contain_text("Measuring", timeout=20000)
+    for count, pixel in enumerate(shots[0][1][4:], 1):
+        click(pixel)
+        expect(rows).to_have_count(count)
+    height = rows.first.locator("td").nth(2)
+    expect(height).to_have_text(re.compile(r"^\+(29|30)\.\d mm$"))
+    expect(rows.nth(1).locator("td").nth(2)).to_have_text(re.compile(r"^[+−]?0\.\d mm$"))
+    error = rows.first.locator("td").nth(3)
+    before = error.inner_text()
+
+    # Typing is not interrupted while the numbers follow the camera.
+    known = page.get_by_label("Height 1 measured by hand")
+    known.press_sequentially("30")
+    point_camera(3)
+    expect(error).not_to_have_text(before, timeout=20000)
+    known.press_sequentially(" mm")
+    expect(known).to_have_value("30 mm")
+    expect(rows.first.locator("td").nth(5)).to_have_text(re.compile(r"^[+−]?\d\.\d mm$"))
+    expect(height).to_have_text(re.compile(r"^\+(29|30)\.\d mm$"))
+
+    # A hand in the way changes nothing, and the last good picture is the one that is kept.
+    point_camera(4)
+    expect(hint).to_contain_text("Cannot see the grid", timeout=20000)
+    expect(sides.nth(1).locator("*")).to_have_count(0)
+    last = height.inner_text()
+    page.get_by_role("button", name="Keep this picture").click()
+    expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
+    expect(height).to_have_text(last)
+    assert page.locator(".pair-view .spot").count() > 20
+    seen = sides.nth(1).locator(".block").get_attribute("points")
+    corners = [[float(v) - 0.5 for v in point.split(",")] for point in seen.split()]
+    assert corners == pytest.approx(shots[3][1][:4], abs=2.5)
+    expect(page.locator("#session-saved")).to_contain_text("Saved in this browser")
+
+    # It is an ordinary session from here on.
+    name = page.locator("#session-list option").nth(1).get_attribute("value")
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    page.click("#pair-open")
+    page.select_option("#session-list", name)
+    expect(rows).to_have_count(2, timeout=20000)
+    expect(height).to_have_text(last)
+    expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
+
+    # Carrying on live leaves the saved session as it was, and scanning keeps the picture.
+    point_camera(2)
+    live.click()
+    expect(message).to_contain_text("Your earlier heights are saved")
+    expect(hint).to_contain_text("Measuring", timeout=20000)
+    expect(rows).to_have_count(2)
+    page.click("#scan-pick")
+    expect(message).to_contain_text("click the middle of the object")
+    expect(page.locator("#live-moved")).to_be_hidden()
+    expect(page.locator("#session-list option")).to_have_count(3)
+
+    # Restarting the camera does not end live mode, but stopping it does.
+    page.keyboard.press("Escape")
+    live.click()
+    for _ in range(5):
+        point_camera(2)
+    expect(hint).to_contain_text("Measuring", timeout=20000)
+    page.evaluate("document.getElementById('stop').click()")
+    expect(message).to_contain_text("Press Start first")
+    expect(live).to_be_visible()
+
+
 def test_a_known_height_corrects_the_focal_length(page, tmp_path):
     shots = save_speckled_example(tmp_path, focal=570)
     page.evaluate(

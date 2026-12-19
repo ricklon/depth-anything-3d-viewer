@@ -100,7 +100,9 @@ footer code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; colo
 .pair-view { position: relative; flex: 1; min-width: 0; }
 .pair-view canvas { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 48px); object-fit: contain; }
 .pair-view svg { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 48px); cursor: crosshair; touch-action: none; user-select: none; }
-.pair-view button { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); }
+.pair-buttons { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; gap: 8px; align-items: center; justify-content: center; }
+#live-moved { margin: 0; font-size: 13px; }
+#live-moved meter { width: 80px; vertical-align: middle; }
 .pair-view path, .pair-view line, .pair-view polygon { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .pair-view .point { stroke: #ff5ad1; }
 .pair-view .guide { stroke: #ff5ad1; stroke-dasharray: 6 5; }

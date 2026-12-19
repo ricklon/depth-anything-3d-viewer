@@ -124,10 +124,42 @@ def _scores(pictures, views, heights, points) -> tuple[np.ndarray, np.ndarray]:
     return scores, np.sqrt(np.maximum(sample(variance), 0))
 
 
-def _measure(pictures, views, points) -> list[dict | None]:
+def _patch_scores(pictures, views, heights, points) -> tuple[np.ndarray, np.ndarray]:
+    """The same as _scores, but much faster for a few points that are far apart."""
+    half = WINDOW // 2
+    steps = np.arange(-half, half + 1)
+    patch = np.stack(np.meshgrid(steps, steps), axis=-1).reshape(-1, 2)
+    moves = np.array([_between(*views, height) for height in heights])
+    limits = np.array(pictures[1].shape[::-1]) - 1 - half - 1
+    scores = np.full((len(heights), len(points)), -1, np.float32)
+    contrast = np.zeros(len(points))
+
+    def sample(picture, places):
+        places = places.astype(np.float32)
+        return cv2.remap(picture, places[..., 0], places[..., 1], cv2.INTER_LINEAR).astype(float)
+
+    for index, point in enumerate(points):
+        places = point + patch
+        first = sample(pictures[0], places[None])[0]
+        contrast[index] = first.std()
+        first -= first.mean()
+        seen = np.c_[places, np.ones(len(places))] @ moves.transpose(0, 2, 1)
+        seen = seen[..., :2] / seen[..., 2:]
+        middle = seen[:, len(patch) // 2]
+        inside = ((middle > half) & (middle <= limits)).all(axis=1)
+        if not inside.any():
+            continue
+        second = sample(pictures[1], seen[inside])
+        second -= second.mean(axis=1, keepdims=True)
+        spread = np.maximum((second**2).mean(axis=1), 1.0) * max(contrast[index] ** 2, 1.0)
+        scores[inside, index] = (second @ first) / len(patch) / np.sqrt(spread)
+    return scores, contrast
+
+
+def _measure(pictures, views, points, score=_scores) -> list[dict | None]:
     """The height and matching pixel of each point, or None where there is no clear match."""
     heights = _trial_heights(*views)
-    scores, contrast = _scores(pictures, views, heights, points)
+    scores, contrast = score(pictures, views, heights, points)
     results = []
     for index, point in enumerate(points):
         column = scores[:, index]
@@ -155,6 +187,22 @@ def _measure(pictures, views, points) -> list[dict | None]:
     return results
 
 
+def _grays(pictures) -> list[np.ndarray]:
+    return [cv2.GaussianBlur(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY), (3, 3), 0) for p in pictures]
+
+
+def _confirmed(grays, views, spots: list[dict], score=None) -> list[dict]:
+    """The spots that also match backwards: a wrong match rarely leads back to its start."""
+    there = np.array([spot["pixels"][1] for spot in spots])
+    back = _measure(grays[::-1], views[::-1], there, score or _scores)
+    return [
+        spot
+        for spot, other in zip(spots, back)
+        if other
+        and np.linalg.norm(np.subtract(other["pixels"][1], spot["pixels"][0])) < RETURN_PIXELS
+    ]
+
+
 def _detail(gray: np.ndarray, quality: float, mask: np.ndarray | None = None) -> np.ndarray:
     found = cv2.goodFeaturesToTrack(gray, MAX_SPOTS, quality, SPOT_SPACING, mask=mask)
     return np.empty((0, 2)) if found is None else found[:, 0].astype(float)
@@ -180,7 +228,7 @@ def find_spots(pictures: list[np.ndarray], views: list[View], near=None) -> list
                     for pixel, scale in zip(spot["pixels"], scales)
                 ]
             return spots
-    grays = [cv2.GaussianBlur(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY), (3, 3), 0) for p in pictures]
+    grays = _grays(pictures)
     height, width = grays[0].shape
     if near is None:
         points = _detail(grays[0], 0.004)
@@ -200,13 +248,19 @@ def find_spots(pictures: list[np.ndarray], views: list[View], near=None) -> list
     spots = [spot for spot in _measure(grays, views, points) if spot]
     if not spots:
         return []
-    # A wrong match rarely leads back to where it started.
-    there = np.array([spot["pixels"][1] for spot in spots])
-    back = _measure(grays[::-1], views[::-1], there)
-    spots = [
-        spot
-        for spot, other in zip(spots, back)
-        if other
-        and np.linalg.norm(np.subtract(other["pixels"][1], spot["pixels"][0])) < RETURN_PIXELS
-    ]
+    spots = _confirmed(grays, views, spots)
     return spots if near is None else spots[:1]
+
+
+def track_spots(pictures: list[np.ndarray], views: list[View], points) -> list[dict | None]:
+    """Match exactly these pixels of the first picture, or None for each that has no match."""
+    grays = _grays(pictures)
+    points = np.asarray(points, float).reshape(-1, 2)
+    edge = WINDOW // 2
+    inside = (points >= edge) & (points <= np.array(grays[0].shape[::-1]) - 1 - edge)
+    found = [None] * len(points)
+    for index in np.flatnonzero(inside.all(axis=1)):
+        spots = [spot for spot in _measure(grays, views, points[[index]], _patch_scores) if spot]
+        if spots:
+            found[index] = next(iter(_confirmed(grays, views, spots, _patch_scores)), None)
+    return found
