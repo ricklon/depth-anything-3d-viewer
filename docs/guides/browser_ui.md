@@ -55,10 +55,24 @@ The first measurement on a new phone should be something you know the height of.
 **Results**, in **Measured by hand**, and press **Calibrate**. One tilted picture gets the focal length
 close; a known height makes it exact.
 
+No mat? Choose **Print a grid** (under **More** on a phone), and print it at 100%. It has two pages:
+
+| Page | Squares | Use it for |
+|------|---------|------------|
+| Grid sheet | 8 by 11, 20 mm each | Setting up a camera, and measuring objects placed on it |
+| Grid card, the size of a bank card | 7 by 4, 10 mm each | Measuring away from your desk, with a camera that is already set up |
+
+In simulated phone pictures of a 30 mm block, heights were within about 1 mm on the sheet and 2 mm beside
+the card. The card is too small to set up a camera. If the number of squares is counted wrong, type it.
+
 For a 3D photo, choose **3D photo**, press **Start camera**, then **Take 3D photo** and hold still until the
 flash. The camera turns off, and you can drag to turn the photo and pinch to zoom. A phone sends this one
 picture, not live video. If the connection fails, **Try again** uses the same picture. The shape is an
 estimate from one picture, so use two pictures to measure.
+
+**Save** keeps the 3D photo as a `.glb` file in your downloads, and **Open** (shown before the camera starts)
+brings it back. Other 3D apps, such as Blender and Windows 3D Viewer, open the same file. With **Metric
+depth** on, its sizes are in metres. On a computer the keys are **Save 3D photo** and **Open 3D photo**.
 
 To open the page from an icon, use **Install as an app** under **More**, or your browser's own menu
 (**Add to Home Screen** on an iPhone). The phone keeps a copy of the page, so it opens on a poor

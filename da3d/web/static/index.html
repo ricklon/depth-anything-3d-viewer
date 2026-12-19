@@ -109,6 +109,9 @@
       <div class="stage-actions">
         <button class="cr-btn sm" id="reset-view" type="button">Reset view</button>
         <button class="cr-btn sm" id="snapshot" type="button">Save snapshot</button>
+        <button class="cr-btn sm" id="photo-save" type="button">Save 3D photo</button>
+        <button class="cr-btn sm" id="photo-open" type="button">Open 3D photo</button>
+        <input id="photo-file" type="file" hidden>
       </div>
     </section>
 
@@ -147,6 +150,7 @@
         <button class="cr-btn sm go" id="pair-submit" disabled>Match grids</button>
         <button class="cr-btn sm" id="pair-restart" type="button">Click corners again</button>
         </div>
+        <p id="print-grid">No mat? <a href="/grid-card.pdf" target="_blank" rel="noopener">Print a grid</a> at 100%.</p>
         <p id="pair-message" role="status"></p>
         <div id="pair-legend" hidden>0 mm <span class="scale"></span> <span id="pair-highest"></span> <span id="pair-under"></span>
           <span class="wide">Shift-click to match a point by hand.</span></div>

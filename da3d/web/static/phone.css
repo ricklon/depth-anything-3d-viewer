@@ -92,6 +92,8 @@
 
 /* Live view */
 .phone #stage { min-height: 0; }
+.phone #print-grid a { display: inline-block; padding: 12px 0; }
+.phone :is(#photo-save, #photo-open) { display: none; } /* They are keys at the bottom. */
 .phone #measurements { max-height: 45%; }
 .phone #measurements table { display: block; overflow-x: auto; }
 .phone dialog:not(.sheet) { width: calc(100vw - 24px); max-height: 90dvh; }

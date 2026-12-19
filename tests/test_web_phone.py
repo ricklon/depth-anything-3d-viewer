@@ -532,3 +532,86 @@ def test_a_photo_survives_a_lost_connection(phone):
     phone.locator("#more .sheet-head button").tap()
     expect(phone.locator("#status")).to_contain_text("Your 3D photo")
     expect(main).to_have_text("New 3D photo", timeout=15000)
+
+
+def take_photo(phone):
+    main = phone.locator("#bar-main")
+    phone.locator("#pair-close").tap()
+    main.tap()
+    expect(main).to_have_text("Take 3D photo", timeout=15000)
+    main.tap()
+    expect(main).to_have_text("New 3D photo", timeout=15000)
+    phone.wait_for_timeout(1000)  # The flash is over.
+
+
+def test_a_3d_photo_is_saved_and_opened_again(phone, tmp_path):
+    trimesh = pytest.importorskip("trimesh")
+    take_photo(phone)
+    view, side = phone.locator("#view"), phone.locator("#bar-side")
+    before = view.screenshot()
+    with phone.expect_download() as saving:
+        side.tap()
+    path = tmp_path / saving.value.suggested_filename
+    saving.value.save_as(path)
+    expect(phone.locator("#status")).to_contain_text(path.name)
+    own_focal = phone.locator("#focal").input_value()
+    path.write_bytes(path.read_bytes().replace(b'"focal":' + own_focal.encode(), b'"focal":777'))
+
+    # Another program reads the same shape and picture.
+    (mesh,) = trimesh.load(path).geometry.values()
+    assert len(mesh.vertices) > 10_000 and len(mesh.faces) > 10_000
+    (left, bottom, back), (right, top, front) = mesh.bounds
+    assert -1 <= left < -0.7 and 0.7 < right <= 1 and -1 <= bottom < top <= 1
+    assert -0.5 <= back < front <= 0
+    across, up, away = mesh.face_normals.mean(axis=0)
+    assert away > 0.5  # The triangles face the camera.
+    texture = mesh.visual.material.baseColorTexture
+    assert max(texture.size) > 480  # Sharper than what the model was given.
+
+    phone.reload()
+    phone.locator("#pair-close").tap()
+    expect(side).to_have_text("Open")
+    with phone.expect_file_chooser() as choosing:
+        side.tap()
+    choosing.value.set_files(path)
+    expect(phone.locator("#status")).to_contain_text("Your 3D photo")
+    expect(side).to_have_text("Save")
+    expect(phone.locator("#focal")).to_have_value("777")
+    phone.wait_for_timeout(300)
+    seen, then = (cv2.imdecode(np.frombuffer(image, np.uint8), 1).astype(int) for image in (view.screenshot(), before))
+    assert np.abs(seen - then).mean() < 2  # The picture was compressed.
+
+    phone.locator("#bar-main").tap()  # The camera has its own focal length.
+    expect(phone.locator("#bar-main")).to_have_text("Take 3D photo", timeout=15000)
+    expect(phone.locator("#focal")).to_have_value(own_focal)
+
+
+def test_other_files_are_not_3d_photos(phone, tmp_path):
+    phone.locator("#pair-close").tap()
+    for name, content in {"a.glb": b"glTF" + bytes(60), "b.txt": b"hello", "c.glb": b""}.items():
+        (tmp_path / name).write_bytes(content)
+        phone.set_input_files("#photo-file", tmp_path / name)
+        expect(phone.locator("#status")).to_have_text("That is not a 3D photo saved by this page.")
+        phone.locator("#bar-main").tap()
+        expect(phone.locator("#bar-main")).to_have_text("Take 3D photo", timeout=15000)
+        phone.locator("#bar-side").tap()
+
+
+def test_a_saved_photo_is_in_metres_with_metric_depth(phone, tmp_path):
+    trimesh = pytest.importorskip("trimesh")
+    phone.locator("#metric").evaluate("(box) => box.click()")
+    take_photo(phone)
+    with phone.expect_download() as saving:
+        phone.locator("#bar-side").tap()
+    saving.value.save_as(tmp_path / "photo.glb")
+    (mesh,) = trimesh.load(tmp_path / "photo.glb").geometry.values()
+    assert mesh.bounds[1][2] < -0.1  # All of it is in front of the camera.
+
+
+def test_a_grid_can_be_printed_from_more(phone):
+    link = phone.locator("#print-grid a")
+    expect(link).to_be_hidden()
+    phone.locator("#bar-more").tap()
+    expect(link).to_be_visible()
+    reply = phone.request.get(link.evaluate("(link) => link.href"))
+    assert reply.headers["content-type"] == "application/pdf" and reply.body().startswith(b"%PDF")

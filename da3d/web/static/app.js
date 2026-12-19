@@ -3,6 +3,7 @@ import { GridCalibration } from './grid.js';
 import { Measurements } from './measurements.js';
 import { PairHeights } from './pair.js';
 import { PhoneLayout } from './phone.js';
+import { readPhoto, writePhoto } from './photo.js';
 import { decodeDepth } from './protocol.js';
 import { report } from './report.js';
 import { allowSound, signalCapture, stayAwake } from './signal.js';
@@ -105,6 +106,8 @@ const phone = new PhoneLayout({
     if (name === 'start') start();
     else if (name === 'stop') stop();
     else if (name === 'photo') takePhoto();
+    else if (name === 'save') savePhoto();
+    else if (name === 'open') $('photo-file').click();
     else if (name === 'retry') remakePhoto(unfinished, true);
     else pair.act(name);
   },
@@ -113,8 +116,8 @@ const phone = new PhoneLayout({
     if (run?.shot) return { main: { label: run.shot.still ? 'Making it 3D…' : 'Hold still…' }, side: { label: 'Cancel', act: 'stop' } };
     if (run) return { main: run.source ? { label: 'Take 3D photo', act: 'photo' } : { label: 'Starting…' }, side: stopKey };
     if (unfinished) return { main: { label: 'Try again', act: 'retry' }, side: { label: 'New photo', act: 'start' } };
-    if (photo) return { main: { label: 'New 3D photo', act: 'start' }, side: null };
-    return { main: { label: 'Start camera', act: 'start' }, side: null };
+    if (photo) return { main: { label: 'New 3D photo', act: 'start' }, side: { label: 'Save', act: 'save' } };
+    return { main: { label: 'Start camera', act: 'start' }, side: { label: 'Open', act: 'open' } };
   },
   onChange() {
     useModelIfNeeded();
@@ -231,6 +234,7 @@ function modelRequest() {
 async function start() {
   stop();
   photo = unfinished = null;
+  loadCalibration(); // A saved 3D photo may have changed it.
   grid.close();
   const session = { socket: null, times: [], timer: null };
   run = session;
@@ -387,6 +391,47 @@ async function showPhoto(session, depth) {
   if (isNew) scene?.resetView();
 }
 
+const MAX_JUMP = 0.06; // As in scene.js.
+
+async function savePhoto() {
+  if (!latest) return showStatus('Start a source before saving a 3D photo.', true);
+  const { scale } = getCalibration(latestSource);
+  const { low, high, median } = latest;
+  const blob = await writePhoto(photo ?? $('camera-preview'), { ...latest, low: low * scale, high: high * scale, median: median * scale }, {
+    focal: Number($('focal').value), strength: Number($('depth-scale').value), step: subsample(),
+    maxJump: $('trim').checked ? MAX_JUMP : Infinity,
+  });
+  const name = saveFile(blob, 'photo', 'glb');
+  showStatus(`Saved ${name} in your downloads. Open it here again, or in another 3D app.`);
+}
+
+async function openPhoto(file) {
+  let saved;
+  try {
+    saved = await readPhoto(file);
+  } catch (error) {
+    return showStatus(error.message, true);
+  }
+  stop();
+  if (pair.active) pair.close();
+  await load3d();
+  unfinished = null;
+  photo = saved.picture;
+  photoSource = 'Saved 3D photo'; // Its distances are already corrected, so no camera's calibration applies.
+  $('empty').hidden = true;
+  $('metric').checked = saved.depth.metric;
+  $('focal').value = saved.focal;
+  if (scene && isFlat()) document.querySelector('input[value=mesh]').checked = true;
+  source.use(photo);
+  showFrame({ source: photoSource, times: [] }, saved.depth);
+  $('stats').textContent = '';
+  applySettings();
+  phone.update();
+  showStatus('Your 3D photo. Drag to turn it, pinch to zoom.');
+  scene?.resize();
+  scene?.resetView();
+}
+
 /** One frame is in flight at a time, so a slow model drops frames instead of lagging. */
 async function sendFrame(session) {
   const { socket } = session;
@@ -505,6 +550,7 @@ function applySettings() {
   if (!isFlat() || !metric) measurements.chooseSurface(false);
   $('reset-view').hidden = isFlat() || finding;
   $('snapshot').hidden = finding;
+  for (const id of ['photo-save', 'photo-open']) $(id).hidden = isFlat() || finding;
   $('measure-hint').hidden = !isFlat() || grid.active || finding;
   $('measure-hint').textContent = metric
     ? 'Click for distance. Drag a box for size.'
@@ -569,13 +615,16 @@ async function snapshot() {
   if (!latest) return showStatus('Start a source before saving a snapshot.', true);
   if (is3d && !scene) return showStatus('3D is still loading. Try again in a moment.', true);
   if (is3d) scene.render(); // WebGL clears its image after each display refresh.
-  canvas.toBlob((blob) => {
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `da3d-${new Date().toISOString().slice(0, 19).replaceAll(':', '')}.png`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  });
+  canvas.toBlob((blob) => saveFile(blob, '', 'png'));
+}
+
+function saveFile(blob, kind, type) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `da3d-${kind && `${kind}-`}${new Date().toISOString().slice(0, 19).replaceAll(':', '')}.${type}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  return link.download;
 }
 
 // --- Wiring -----------------------------------------------------------------
@@ -584,6 +633,13 @@ $('start').onclick = start;
 $('stop').onclick = stop;
 $('reset-view').onclick = () => scene?.resetView();
 $('snapshot').onclick = snapshot;
+$('photo-save').onclick = savePhoto;
+$('photo-open').onclick = () => $('photo-file').click();
+$('photo-file').addEventListener('change', () => {
+  const [saved] = $('photo-file').files;
+  $('photo-file').value = '';
+  if (saved) openPhoto(saved);
+});
 $('measure').onclick = () => {
   document.querySelector('input[value=camera]').checked = true;
   if (info.metric && !$('metric').checked) {

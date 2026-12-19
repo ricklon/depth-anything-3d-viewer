@@ -141,6 +141,7 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
 #loupe { position: fixed; z-index: 10; border: 3px solid var(--cr-key); border-radius: var(--cr-radius-sm); pointer-events: none; }
 #pair-form { gap: 4px 14px; padding: 6px 14px; border-top: var(--cr-edge); }
 #pair-steps { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 28px; margin: 0; padding-left: 20px; color: var(--cr-mute); }
+#print-grid { margin: 0; }
 #pair-steps [aria-current] { color: var(--cr-accent); font-weight: 700; }
 #pair-legend { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 #pair-legend .scale { width: 120px; height: 12px; border: var(--rule); border-radius: 6px; background: linear-gradient(to right in hsl longer hue, hsl(240 100% 55%), hsl(0 100% 55%)); }

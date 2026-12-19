@@ -6,6 +6,7 @@ const SMALL = matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: 
 const MOVES = [
   ['.modes', '#phone-tabs'], ['#live-moved', '#guide-live'], ['.source', '#more-camera'], ['#start', '#more-camera'], ['#stop', '#more-camera'], ['#toolbox', '#more-tools'],
   ['.pair-view:first-child .pair-buttons', '#more-pictures'], ['.pair-view:last-child .pair-buttons', '#more-pictures'],
+  ['#print-grid', '#more-pictures'],
   ['#session-bar', '#more-session'], ['#controls', '#more-settings'], ['#pair-results', '#results-list'],
 ];
 
