@@ -10,7 +10,7 @@ const MOVES = [
 ];
 
 export class PhoneLayout {
-  /** act(name) does what a key says. liveGuide() describes the keys in Live view. onChange() follows a change of layout. */
+  /** act(name) does what a key says. liveGuide() describes the keys outside Two pictures. onChange() follows a change of layout. */
   constructor({ pair, act, liveGuide, onChange }) {
     Object.assign(this, { pair, act, liveGuide });
     this.moves = MOVES.map(([part, place]) => {
@@ -45,6 +45,7 @@ export class PhoneLayout {
 
   #arrange() {
     document.body.classList.toggle('phone', this.active);
+    $('pair-close').textContent = this.active ? '3D photo' : 'Live view';
     for (const id of ['more', 'results']) $(id).close();
     for (const { node, home, place } of this.moves) {
       if (this.active) place.append(node);

@@ -21,7 +21,8 @@ let run = null; // The current session; null when stopped.
 let file = null;
 let latestSource = '';
 let photo = null; // The picture of a 3D photo, while one is shown.
-let liveDetail = null; // The 3D detail to go back to after a photo.
+let photoSource = ''; // The camera that took it.
+let unfinished = null; // A photo whose depth did not arrive.
 let latest = null; // The newest depth, kept after stopping so it can still be measured.
 
 // --- Calibration ------------------------------------------------------------
@@ -90,6 +91,7 @@ const pair = new PairHeights({
     return true;
   },
   onToggle() {
+    if (phone.active && run?.shot) stop();
     $('workspace').classList.toggle('pairing', pair.active);
     applySettings();
     useModelIfNeeded();
@@ -103,12 +105,14 @@ const phone = new PhoneLayout({
     if (name === 'start') start();
     else if (name === 'stop') stop();
     else if (name === 'photo') takePhoto();
+    else if (name === 'retry') remakePhoto(unfinished, true);
     else pair.act(name);
   },
   liveGuide() {
     const stopKey = { label: 'Stop', act: 'stop' };
-    if (run?.shot) return { main: { label: 'Hold still…' }, side: stopKey };
-    if (run) return { main: run.times.length ? { label: 'Take 3D photo', act: 'photo' } : { label: 'Starting…' }, side: stopKey };
+    if (run?.shot) return { main: { label: run.shot.still ? 'Making it 3D…' : 'Hold still…' }, side: { label: 'Cancel', act: 'stop' } };
+    if (run) return { main: run.source ? { label: 'Take 3D photo', act: 'photo' } : { label: 'Starting…' }, side: stopKey };
+    if (unfinished) return { main: { label: 'Try again', act: 'retry' }, side: { label: 'New photo', act: 'start' } };
     if (photo) return { main: { label: 'New 3D photo', act: 'start' }, side: null };
     return { main: { label: 'Start camera', act: 'start' }, side: null };
   },
@@ -120,7 +124,7 @@ const phone = new PhoneLayout({
   },
 });
 
-/** The 3D library is most of this page's size, so a phone fetches it only for Live view. */
+/** The 3D library is most of this page's size, so a phone fetches it only for 3D photos. */
 function load3d() {
   loading3d ??= (async () => {
     try {
@@ -226,8 +230,7 @@ function modelRequest() {
 
 async function start() {
   stop();
-  if (photo) $('detail').value = liveDetail;
-  photo = null;
+  photo = unfinished = null;
   grid.close();
   const session = { socket: null, times: [], timer: null };
   run = session;
@@ -256,6 +259,7 @@ function useModelIfNeeded() {
   if (!phone.active || !pair.active) load3d();
   const session = run;
   if (!session?.source) return; // start() gets here once the camera is open.
+  if (isFinder() && !session.finding) showFinder(session);
   if (phone.active && pair.active) {
     const { socket } = session;
     session.socket = null;
@@ -263,8 +267,13 @@ function useModelIfNeeded() {
     socket?.close();
     $('stats').textContent = '';
     showStatus();
+  } else if (session.socket && session.idle && !isFinder()) {
+    sendFrame(session); // The page grew to its computer layout.
   } else if (!session.socket) {
-    showStatus('Loading the depth model…');
+    if (isFinder()) { // The model loads while the photo is being lined up.
+      applySettings();
+      phone.update();
+    } else showStatus('Loading the depth model…');
     session.restart = false;
     session.ready = false;
     connect(session);
@@ -279,6 +288,10 @@ function connect(session) {
   const isOld = () => run !== session || session.socket !== socket;
   socket.onclose = (event) => {
     if (isOld()) return;
+    if (isFinder() && !session.shot?.still) {
+      session.socket = null; // It is opened again for the photo.
+      return;
+    }
     fail(event.code === CLOSE_REPLACED
       ? 'Stopped because the viewer was started in another tab.'
       : 'Lost the connection. Check that “da3d ui” is still running, then press Start.');
@@ -294,9 +307,7 @@ function connect(session) {
       try {
         const depth = decodeDepth(event.data);
         if (session.shot?.sent) return showPhoto(session, depth);
-        const isFirst = !session.times.length;
         showFrame(session, depth);
-        if (isFirst) phone.update();
       } catch (error) {
         return fail(error.message);
       }
@@ -312,31 +323,68 @@ function connect(session) {
   };
 }
 
-/** Take one sharp picture, then turn the camera off and leave it as a 3D scene to turn around. */
+// --- 3D photos, instead of live video on a phone -----------------------------
+
+const PHOTO_WAIT = 60000; // Milliseconds. The first photo may have to wait for the model to load.
+const isFinder = () => phone.active && !pair.active && Boolean(run || unfinished);
+
+/** Show the camera's picture until a photo is taken. */
+function showFinder(session) {
+  session.finding = run === session && isFinder() && !session.shot?.still;
+  if (!session.finding) return;
+  requestAnimationFrame(() => showFinder(session));
+  if (source.draw?.()) source.still($('camera-view'));
+}
+
+/** Take one sharp picture and turn the camera off. Only then is the model asked for its depth. */
 async function takePhoto() {
   const session = run;
-  if (!session || session.shot) return;
-  session.shot = { still: null, sent: false };
+  if (!session?.source || session.shot) return;
+  session.shot = { still: null, isNew: true };
   phone.update();
   await source.sharpen();
   if (run !== session) return;
-  session.shot.still = source.still();
+  const still = source.still();
   signalCapture();
+  source.close();
+  session.shot.still = still;
+  askForDepth(session);
+}
+
+/** Ask again for the depth of a photo, after a failure or a change of model. */
+function remakePhoto(still, isNew) {
+  stop();
+  run = { socket: null, times: [], timer: null, source: photoSource, shot: { still, isNew } };
+  $('stop').disabled = false;
+  askForDepth(run);
+}
+
+function askForDepth(session) {
+  const { still } = session.shot;
+  unfinished = null;
+  photoSource = session.source;
+  const view = $('camera-view');
+  [view.width, view.height] = [still.width, still.height];
+  view.getContext('2d').drawImage(still, 0, 0);
+  applySettings();
+  phone.update();
+  session.timer = setTimeout(() => { if (run === session) fail('The computer did not answer. Check the connection, then try again.'); }, PHOTO_WAIT);
+  if (!session.socket) connect(session);
+  else if (session.ready) sendFrame(session);
 }
 
 async function showPhoto(session, depth) {
   await load3d();
   if (run !== session) return;
-  photo = session.shot.still;
-  if (scene && isFlat()) document.querySelector('input[value=mesh]').checked = true;
-  liveDetail = $('detail').value;
-  $('detail').value = $('detail').max; // It is drawn once, so it can be finer.
+  const { still, isNew } = session.shot;
+  photo = still;
+  if (isNew && scene && isFlat()) document.querySelector('input[value=mesh]').checked = true;
   showFrame(session, depth);
-  applySettings();
   stop();
+  applySettings();
   showStatus('Your 3D photo. Drag to turn it, pinch to zoom.');
   scene?.resize(); // The message takes some of its room.
-  scene?.resetView();
+  if (isNew) scene?.resetView();
 }
 
 /** One frame is in flight at a time, so a slow model drops frames instead of lagging. */
@@ -344,6 +392,8 @@ async function sendFrame(session) {
   const { socket } = session;
   if (run !== session || !socket) return;
   const { shot } = session;
+  session.idle = isFinder() && !shot?.still;
+  if (session.idle) return; // A phone sends only its photo, not video.
   if (shot?.still) {
     source.use(shot.still);
     shot.sent = true;
@@ -400,12 +450,23 @@ function stop() {
 }
 
 function fail(message) {
+  const still = run?.shot?.still;
   stop();
+  if (still) {
+    unfinished = still;
+    applySettings();
+    phone.update();
+  }
   showStatus(message, true);
 }
 
 function reloadModel() {
+  if (photo && !run) return remakePhoto(photo, false);
   if (!run) return;
+  if (run.idle && run.socket?.readyState === WebSocket.OPEN) {
+    run.ready = false;
+    return run.socket.send(modelRequest());
+  }
   if (run.ready) showStatus('Switching model…');
   run.restart = true;
 }
@@ -435,14 +496,16 @@ function applySettings() {
   $('depth-scale-row').hidden = metric;
   $('focal-row').hidden = !metric;
   $('calibrated').hidden = !metric || !getCalibration(sourceName()).normal;
-  $('view').hidden = isFlat();
-  $('camera-view').hidden = view() !== 'camera';
-  $('depth-view').hidden = view() !== 'depth';
-  $('overlay').toggleAttribute('hidden', !isFlat() || grid.active);
+  const finding = isFinder();
+  $('view').hidden = isFlat() || finding;
+  $('camera-view').hidden = view() !== 'camera' && !finding;
+  $('depth-view').hidden = view() !== 'depth' || finding;
+  $('overlay').toggleAttribute('hidden', !isFlat() || grid.active || finding);
   showTools(metric);
   if (!isFlat() || !metric) measurements.chooseSurface(false);
-  $('reset-view').hidden = isFlat();
-  $('measure-hint').hidden = !isFlat() || grid.active;
+  $('reset-view').hidden = isFlat() || finding;
+  $('snapshot').hidden = finding;
+  $('measure-hint').hidden = !isFlat() || grid.active || finding;
   $('measure-hint').textContent = metric
     ? 'Click for distance. Drag a box for size.'
     : 'Click or drag to compare depth. Turn on Metric depth for real distances.';
@@ -463,7 +526,7 @@ function showTools(metric) {
     $(id).title = reason;
   };
   const finish = grid.active ? 'Finish calibrating first.' : '';
-  const switchMode = live ? finish : 'Only in Live view.';
+  const switchMode = live ? finish : `Only in ${$('pair-close').textContent}.`;
   enable('pair-open', finish); // A saved session needs no camera or model.
   enable('measure', switchMode);
   for (const id of ['surface-open', 'grid-open']) enable(id, switchMode || (measuring ? '' : 'Press Distance and size first.'));
@@ -590,6 +653,7 @@ $('file').addEventListener('change', async () => {
 navigator.mediaDevices?.addEventListener('devicechange', listSources);
 
 showStatus(); // Until here the page says that it is loading.
+if (phone.active) $('detail').value = $('detail').max; // A photo is drawn once, so it can be finer than video.
 await listSources();
 lastSource = $('source').value;
 loadCalibration();

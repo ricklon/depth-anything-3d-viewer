@@ -300,16 +300,16 @@ def test_what_a_mouse_and_keyboard_do_has_keys(phone, tmp_path):
     fits(phone)
 
 
-def test_live_view_and_turning_the_phone(phone):
-    """The depth model runs only in Live view, and both ways up fit the screen."""
+def test_3d_photo_tab_and_turning_the_phone(phone):
+    """The camera stays on between the tabs, and both ways up fit the screen."""
     phone.select_option("#source", "pattern", force=True)
     main = phone.locator("#bar-main")
     main.tap()
     expect(phone.locator("#guide-title")).to_have_text("Set up this camera")
     expect(phone.locator("#stats")).to_be_empty()
-    phone.get_by_role("button", name="Live view").tap()
-    expect(phone.locator("#stats")).to_contain_text("fps")
+    phone.locator("#pair-close").tap()
     expect(main).to_have_text("Take 3D photo")
+    expect(phone.locator("#camera-view")).to_be_visible()
     expect(phone.locator("#bar-side")).to_have_text("Stop")
     fits(phone)
     phone.get_by_role("button", name="Two pictures").tap()
@@ -322,6 +322,8 @@ def test_live_view_and_turning_the_phone(phone):
     expect(phone.locator("#bar")).to_be_hidden()
     expect(phone.locator("#toolbox #scan-pick")).to_be_visible()
     expect(phone.locator("header #start")).to_be_visible()
+    phone.locator("#pair-close").click()  # Now it is Live view.
+    expect(phone.locator("#stats")).to_contain_text("fps")
 
 
 def test_the_camera_is_offered_when_the_browser_hides_it(browser, url):  # noqa: F811
@@ -369,9 +371,9 @@ def test_the_page_is_small_and_opens_without_a_connection(browser, url):  # noqa
     context.close()
 
 
-def test_live_view_on_a_phone_fetches_the_3d_library(phone):
+def test_3d_photos_fetch_the_3d_library(phone):
     with phone.expect_response("**/three/three.module.js") as reply:
-        phone.locator("#phone-tabs").get_by_role("button", name="Live view").tap()
+        phone.locator("#phone-tabs").get_by_role("button", name="3D photo").tap()
     assert reply.value.ok
 
 
@@ -467,20 +469,24 @@ def test_a_search_that_nobody_waits_for_is_stopped(phone, monkeypatch):
     assert stopped.wait(3)
 
 
-def test_a_3d_photo_turns_the_camera_off_and_can_be_turned(phone):
+def test_a_3d_photo_turns_the_camera_off_and_can_be_turned(phone, monkeypatch):
     phone.evaluate(
         """() => {
             const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
             navigator.mediaDevices.getUserMedia = async (wanted) => (window.stream = await open(wanted));
         }"""
     )
+    sent, infer = [], server.DepthService.infer
+    monkeypatch.setattr(server.DepthService, "infer", lambda *args: (sent.append(1), infer(*args))[1])
     main, status = phone.locator("#bar-main"), phone.locator("#status")
-    phone.locator("#phone-tabs").get_by_role("button", name="Live view").tap()
+    phone.locator("#phone-tabs").get_by_role("button", name="3D photo").tap()
     main.tap()
     expect(main).to_have_text("Take 3D photo", timeout=15000)
+    phone.wait_for_timeout(1000)  # Long enough for video to have been sent.
     main.tap()
     expect(main).to_have_text("New 3D photo", timeout=15000)
     expect(status).to_have_text("Your 3D photo. Drag to turn it, pinch to zoom.")
+    assert len(sent) == 1  # One picture, and no video.
     assert phone.evaluate("window.stream.getTracks().map((track) => track.readyState)") == ["ended"]
     fits(phone)
 
@@ -504,3 +510,25 @@ def test_a_3d_photo_turns_the_camera_off_and_can_be_turned(phone):
     expect(main).to_have_text("Take 3D photo", timeout=15000)
     phone.locator("#bar-side").tap()
     expect(main).to_have_text("Start camera")
+
+
+def test_a_photo_survives_a_lost_connection(phone):
+    phone.route_web_socket("**/ws", lambda socket: socket.close())
+    main = phone.locator("#bar-main")
+    phone.locator("#pair-close").tap()
+    main.tap()
+    expect(main).to_have_text("Take 3D photo", timeout=15000)
+    main.tap()
+    expect(main).to_have_text("Try again", timeout=15000)
+    expect(phone.locator("#status")).to_contain_text("Lost the connection")
+    expect(phone.locator("#camera-view")).to_be_visible()
+    phone.route_web_socket("**/ws", lambda socket: socket.connect_to_server())
+    main.tap()
+    expect(main).to_have_text("New 3D photo", timeout=15000)
+
+    # Another model quality makes the same photo again.
+    phone.locator("#bar-more").tap()
+    phone.select_option("#input-size", "280")
+    phone.locator("#more .sheet-head button").tap()
+    expect(phone.locator("#status")).to_contain_text("Your 3D photo")
+    expect(main).to_have_text("New 3D photo", timeout=15000)

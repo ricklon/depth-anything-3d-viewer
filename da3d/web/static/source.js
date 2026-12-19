@@ -143,12 +143,11 @@ export class FrameSource {
   }
 
   /** The current picture at full size, for measuring. */
-  still() {
+  still(still = document.createElement('canvas')) {
     const { media, canvas } = this;
     const width = media?.videoWidth || media?.naturalWidth || canvas.width;
     const height = media?.videoHeight || media?.naturalHeight || canvas.height;
     const scale = Math.min(1, MAX_STILL_SIDE / Math.max(width, height));
-    const still = document.createElement('canvas');
     still.width = Math.round(width * scale);
     still.height = Math.round(height * scale);
     still.getContext('2d').drawImage(media ?? canvas, 0, 0, still.width, still.height);
