@@ -2,22 +2,26 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Depth Anything 3D – Live</title>
   <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="brand/cr.css">
   <link rel="stylesheet" href="style.css">
+  <script src="brand/theme.js" defer></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header>
-    <h1>Depth Anything 3D</h1>
+    <h1 class="cr-logo"><i></i><span>Depth Anything 3D</span></h1>
     <label class="source">Source
       <select id="source"></select>
     </label>
-    <button id="start" class="primary">Start</button>
-    <button id="stop" disabled>Stop</button>
+    <button id="start" class="cr-btn sm go">Start</button>
+    <button id="stop" class="cr-btn sm stop" disabled>Stop</button>
     <output id="stats" aria-label="Performance"></output>
+    <button class="cr-mode" id="cr-mode" type="button">Night</button>
   </header>
+  <div class="cr-stripe"></div>
 
   <p id="status" role="status"></p>
 
@@ -74,18 +78,18 @@
         <button id="pair-open" type="button" aria-pressed="false">Two pictures</button>
       </div>
       <div class="tools"><span>Estimate</span>
-        <button id="measure" type="button">Distance and size</button>
-        <button id="surface-open" type="button">Set surface</button>
-        <button id="grid-open" type="button">Calibrate from grid</button>
+        <button class="cr-btn sm" id="measure" type="button">Distance and size</button>
+        <button class="cr-btn sm" id="surface-open" type="button">Set surface</button>
+        <button class="cr-btn sm" id="grid-open" type="button">Calibrate from grid</button>
       </div>
       <div class="tools"><span>Measure</span>
-        <button id="height-open" type="button">Height</button>
-        <button id="distance-open" type="button">Distance</button>
-        <button id="scan-pick" type="button">Scan object</button>
-        <button id="scan-trace" type="button">Trace object</button>
-        <button id="scan-all" type="button">Scan everything</button>
+        <button class="cr-btn sm" id="height-open" type="button">Height</button>
+        <button class="cr-btn sm" id="distance-open" type="button">Distance</button>
+        <button class="cr-btn sm" id="scan-pick" type="button">Scan object</button>
+        <button class="cr-btn sm" id="scan-trace" type="button">Trace object</button>
+        <button class="cr-btn sm" id="scan-all" type="button">Scan everything</button>
       </div>
-      <div class="tools"><button id="export-open" type="button">Export…</button></div>
+      <div class="tools"><button class="cr-btn sm key" id="export-open" type="button">Export…</button></div>
     </div>
     <section id="stage">
       <canvas id="view" aria-label="3D view. Drag to rotate, scroll to zoom."></canvas>
@@ -97,37 +101,37 @@
       <p id="surface-hint" hidden>Click the surface that counts as zero height. Esc cancels.</p>
       <p id="empty">Choose a source and press Start.</p>
       <div class="stage-actions">
-        <button id="reset-view" type="button">Reset view</button>
-        <button id="snapshot" type="button">Save snapshot</button>
+        <button class="cr-btn sm" id="reset-view" type="button">Reset view</button>
+        <button class="cr-btn sm" id="snapshot" type="button">Save snapshot</button>
       </div>
     </section>
 
     <section id="pair" hidden aria-labelledby="pair-title">
       <div id="session-bar">
         <label>Session <input id="session-name" type="text" maxlength="80" autocomplete="off"></label>
-        <button id="session-new" type="button">New session</button>
+        <button class="cr-btn sm" id="session-new" type="button">New session</button>
         <label>Saved sessions <select id="session-list"></select></label>
-        <button id="session-delete" type="button" disabled>Delete session</button>
-        <button id="pair-save" type="button" disabled>Save to file</button>
-        <button id="pair-load" type="button">Open file</button>
+        <button class="cr-btn sm stop" id="session-delete" type="button" disabled>Delete session</button>
+        <button class="cr-btn sm" id="pair-save" type="button" disabled>Save to file</button>
+        <button class="cr-btn sm" id="pair-load" type="button">Open file</button>
         <output id="session-saved"></output>
       </div>
       <div class="pair-views">
-        <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 1"></svg><div class="pair-buttons"><button type="button">Take picture 1</button></div></div>
+        <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 1"></svg><div class="pair-buttons"><button class="cr-btn sm key" type="button">Take picture 1</button></div></div>
         <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 2"></svg>
-          <div class="pair-buttons"><button type="button">Take picture 2</button> <button id="pair-live" type="button">Use live camera</button>
+          <div class="pair-buttons"><button class="cr-btn sm key" type="button">Take picture 2</button> <button class="cr-btn sm key" id="pair-live" type="button">Use live camera</button>
             <p id="live-moved" hidden><meter min="0" max="1" value="0" aria-label="How far the camera has moved"></meter> <output></output></p></div></div>
       </div>
       <form id="pair-form" class="panel-form" autocomplete="off">
         <h2 id="pair-title" hidden>Two pictures</h2>
         <ol id="pair-steps"><li>Take 2 pictures</li><li>Match the grid (it becomes 0 mm)</li><li>Measure, or scan an object</li><li>Export</li></ol>
-        <p id="pair-ready" hidden><span></span> <button id="setup-open" type="button">Change</button></p>
+        <p id="pair-ready" hidden><span></span> <button class="cr-btn sm quiet" id="setup-open" type="button">Change</button></p>
         <div id="pair-setup">
         <label>Squares across <input id="pair-columns" type="number" min="1" max="60" required></label>
         <label>Squares down <input id="pair-rows" type="number" min="1" max="60" required></label>
         <label>Size of one square <input id="pair-square" type="text" size="8"></label>
-        <button id="pair-submit" class="primary" disabled>Match grids</button>
-        <button id="pair-restart" type="button">Click corners again</button>
+        <button class="cr-btn sm go" id="pair-submit" disabled>Match grids</button>
+        <button class="cr-btn sm" id="pair-restart" type="button">Click corners again</button>
         </div>
         <p id="pair-message" role="status"></p>
         <div id="pair-legend" hidden>0 mm <span class="scale"></span> <span id="pair-highest"></span> <span id="pair-under"></span>
@@ -137,7 +141,7 @@
       <div id="pair-results" hidden>
         <table>
           <thead><tr><th>#</th><th>Name</th><th>Result</th><th title="How far the result moves if a click is one pixel off">1-pixel error</th><th>Measured by hand</th><th>Off by</th><th>Details</th>
-            <th><button id="pair-download" type="button">Download CSV</button></th></tr></thead>
+            <th><button class="cr-btn sm" id="pair-download" type="button">Download CSV</button></th></tr></thead>
           <tbody id="scan-rows"></tbody>
           <tbody id="distance-rows"></tbody>
           <tbody id="pair-rows-body"></tbody>
@@ -153,9 +157,9 @@
         <label>Size of one square <input id="grid-square" type="text" size="8"></label>
         <label title="From the lens to the grid at the middle of the picture">Tape-measured distance (optional)
           <input id="grid-distance" type="text" size="8"></label>
-        <button id="grid-submit" class="primary">Find grid</button>
-        <button id="grid-restart" type="button">Start over</button>
-        <button id="grid-cancel" type="button">Cancel</button>
+        <button class="cr-btn sm go" id="grid-submit">Find grid</button>
+        <button class="cr-btn sm" id="grid-restart" type="button">Start over</button>
+        <button class="cr-btn sm quiet" id="grid-cancel" type="button">Cancel</button>
         <p id="grid-message" role="status"></p>
       </form>
     </section>
@@ -163,8 +167,8 @@
     <section id="measurements" hidden aria-labelledby="measurements-title">
       <div class="measurements-head">
         <h2 id="measurements-title">Measurements</h2>
-        <button id="download-measurements" type="button">Download CSV</button>
-        <button id="clear-measurements" type="button">Clear all</button>
+        <button class="cr-btn sm" id="download-measurements" type="button">Download CSV</button>
+        <button class="cr-btn sm" id="clear-measurements" type="button">Clear all</button>
       </div>
       <table>
         <thead><tr>
@@ -176,10 +180,11 @@
     </div>
   </main>
 
+  <div class="cr-stripe"></div>
   <footer>
     <span>Same settings in the terminal</span>
     <code id="command"></code>
-    <button id="copy" type="button">Copy</button>
+    <button class="cr-btn sm" id="copy" type="button">Copy</button>
   </footer>
 
   <dialog id="calibrate" aria-labelledby="calibrate-title">
@@ -198,9 +203,9 @@
       </label>
       <p id="calibrate-error" role="alert"></p>
       <div class="dialog-actions">
-        <button id="calibrate-reset" type="button">Remove calibration</button>
-        <button id="calibrate-cancel" type="button">Cancel</button>
-        <button class="primary">Apply</button>
+        <button class="cr-btn sm quiet" id="calibrate-reset" type="button">Remove calibration</button>
+        <button class="cr-btn sm quiet" id="calibrate-cancel" type="button">Cancel</button>
+        <button class="cr-btn sm go">Apply</button>
       </div>
     </form>
   </dialog>
@@ -224,8 +229,8 @@
       <p id="export-note"></p>
       <p id="export-error" role="alert"></p>
       <div class="dialog-actions">
-        <button id="export-cancel" type="button">Cancel</button>
-        <button id="export-save" class="primary">Download</button>
+        <button class="cr-btn sm quiet" id="export-cancel" type="button">Cancel</button>
+        <button class="cr-btn sm go" id="export-save">Download</button>
       </div>
     </form>
   </dialog>

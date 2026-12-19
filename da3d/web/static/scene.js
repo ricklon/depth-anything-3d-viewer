@@ -60,7 +60,7 @@ export class DepthScene {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.renderer.setClearColor(0x0c0d0f);
+    this.renderer.setClearColor(getComputedStyle(document.documentElement).getPropertyValue('--cr-console-bg').trim());
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.rotateSpeed = 0.6;

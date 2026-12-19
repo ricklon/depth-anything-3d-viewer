@@ -1102,8 +1102,10 @@ export class PairHeights {
       const cross = ([x, y], kind, text) => {
         // A cross leaves the exact spot visible.
         const [cx, cy] = [x + 0.5, y + 0.5];
+        const d = `M${cx - size} ${cy}h${size * 2}M${cx} ${cy - size}v${size * 2}`;
         nodes.push(
-          shape('path', { d: `M${cx - size} ${cy}h${size * 2}M${cx} ${cy - size}v${size * 2}`, class: kind }),
+          shape('path', { d, class: 'casing' }), // Dark edges, to show up on any picture.
+          shape('path', { d, class: kind }),
           shape('text', { x: cx + size, y: cy - size / 2, 'font-size': size * 2.4 }, text),
         );
       };
@@ -1156,7 +1158,8 @@ export class PairHeights {
       const keep = live && index === 1 && views[1];
       take.textContent = keep ? 'Keep this picture' : `${views[index] && !(live && index === 1) ? 'Retake' : 'Take'} picture ${index + 1}`;
       take.onclick = () => (keep ? this.#hold() : this.#take(index));
-      take.classList.toggle('primary', Boolean(keep));
+      take.classList.toggle('go', Boolean(keep));
+      take.classList.toggle('key', !keep);
     });
     const button = $('pair-live');
     button.hidden = Boolean(live);
@@ -1199,7 +1202,7 @@ export class PairHeights {
     context.drawImage(
       this.sides[index].canvas, at[0] + 0.5 - span / 2, at[1] + 0.5 - span / 2, span, span, 0, 0, loupe.width, loupe.height,
     );
-    context.strokeStyle = '#ffb454';
+    context.strokeStyle = getComputedStyle(loupe).borderColor;
     context.beginPath();
     const middle = loupe.width / 2;
     for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -1244,7 +1247,7 @@ export class PairHeights {
 
   #button(text, onclick, title = '') {
     const button = document.createElement('button');
-    Object.assign(button, { type: 'button', textContent: text, onclick, title });
+    Object.assign(button, { type: 'button', className: 'cr-btn sm quiet', textContent: text, onclick, title });
     return button;
   }
 

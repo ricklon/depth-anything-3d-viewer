@@ -214,7 +214,7 @@ export class Measurements {
       name.oninput = () => { item.name = name.value; this.#save(); };
       const cells = { recorded: element('td'), live: element('td'), size: element('td'), range: element('td'), offset: element('td'), height: element('td') };
       const surface = element('button', {
-        type: 'button', textContent: item.surface ? 'Unset surface' : 'Set as surface', hidden: !item.metric,
+        type: 'button', className: 'cr-btn sm quiet', textContent: item.surface ? 'Unset surface' : 'Set as surface', hidden: !item.metric,
         onclick: () => {
           const on = !item.surface;
           this.#dropSurface(item.source);
@@ -223,10 +223,10 @@ export class Measurements {
         },
       });
       const fix = element('button', {
-        type: 'button', textContent: 'Calibrate', hidden: !item.metric, onclick: () => this.#openCalibration(item),
+        type: 'button', className: 'cr-btn sm quiet', textContent: 'Calibrate', hidden: !item.metric, onclick: () => this.#openCalibration(item),
       });
       const remove = element('button', {
-        type: 'button', textContent: 'Delete', ariaLabel: `Delete ${item.name}`,
+        type: 'button', className: 'cr-btn sm quiet', textContent: 'Delete', ariaLabel: `Delete ${item.name}`,
         onclick: () => { this.items = this.items.filter((other) => other !== item); this.#changed(); },
       });
       this.rows.set(item.id, cells);
