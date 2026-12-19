@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: installs as an app on a phone, which keeps a copy of the page and fetches the 3D library only for 3D photos
 - `da3d ui --log` prints what each device asks for, and problems that its page reports
 - Browser UI: on a phone, 3D photo takes the place of Live view: one still picture becomes a 3D scene to turn around
+- Browser UI: on a phone, a 3-second timer before each picture, and Enter or Space to take it at once
 - Browser UI: save a 3D photo as a GLB file, and open it again here or in other 3D apps
 - Browser UI: a printable grid sheet and wallet-size grid card, for measuring without a mat
 - Browser UI: Match by hand, for touch screens without a Shift key

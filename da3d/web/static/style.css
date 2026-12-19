@@ -168,5 +168,7 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
 /* These belong to the phone layout, in phone.css. */
 body:not(.phone) :is(#phone-tabs, #guide, #guide-live, #bar) { display: none; }
 #flash { position: fixed; inset: 0; z-index: 20; background: #fff; opacity: 0; pointer-events: none; }
+#countdown { position: fixed; inset: 0; z-index: 19; display: grid; place-items: center; color: var(--on-dark); font-size: 45vmin; font-weight: 700; text-shadow: 0 0 12px var(--dark), 0 0 4px var(--dark); pointer-events: none; }
+#countdown[hidden] { display: none; }
 #flash.on { animation: flash .35s ease-out; }
 @keyframes flash { from { opacity: .85; } }

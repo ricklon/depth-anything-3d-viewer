@@ -45,6 +45,7 @@ def shot(tilt, x, tops=TOPS):
 @pytest.fixture
 def phone(browser, url):  # noqa: F811
     context = browser.new_context(**PHONE)
+    context.add_init_script("localStorage.timer ??= 'off'")  # Its own tests turn it on.
     page = context.new_page()
     problems = []
     page.on("pageerror", lambda error: problems.append(str(error)))
@@ -615,3 +616,81 @@ def test_a_grid_can_be_printed_from_more(phone):
     expect(link).to_be_visible()
     reply = phone.request.get(link.evaluate("(link) => link.href"))
     assert reply.headers["content-type"] == "application/pdf" and reply.body().startswith(b"%PDF")
+
+
+def find_with_timer(phone):
+    """Show the camera's picture, ready to take a 3D photo after a countdown."""
+    phone.locator("#pair-close").tap()
+    phone.locator("#bar-main").tap()
+    expect(phone.locator("#bar-main")).to_have_text("Take 3D photo", timeout=15000)
+    phone.locator("#timer").tap()
+    expect(phone.locator("#timer")).to_have_text("Timer: 3 s")
+
+
+def test_timer_leaves_time_to_move_a_hand_away(phone):
+    main, side, count = (phone.locator(name) for name in ("#bar-main", "#bar-side", "#countdown"))
+    expect(phone.locator("#timer")).to_be_hidden()  # There is no picture to take yet.
+    find_with_timer(phone)
+
+    main.tap()
+    expect(count).to_have_text("3")
+    expect(phone.locator("#timer")).to_be_hidden()
+    side.tap()
+    expect(count).to_be_hidden()
+    expect(main).to_have_text("Take 3D photo")
+
+    began = time.monotonic()
+    main.tap()
+    for left in "321":
+        expect(count).to_have_text(left)
+    expect(count).to_be_hidden()
+    assert 2.5 < time.monotonic() - began < 6
+    expect(main).to_have_text("New 3D photo", timeout=15000)
+
+    main.tap()  # Stopping the camera ends the count.
+    expect(main).to_have_text("Take 3D photo", timeout=15000)
+    main.tap()
+    expect(count).to_be_visible()
+    phone.locator("#pair-open").tap()
+    expect(count).to_be_hidden()
+    phone.wait_for_timeout(3500)
+    expect(phone.locator("#bar-side")).not_to_have_text("Save")
+
+
+def test_timer_is_on_until_turned_off(browser, url):  # noqa: F811
+    context = browser.new_context(**PHONE)
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#bar-main").tap()
+    main, timer = page.locator("#bar-main"), page.locator("#timer")
+    expect(main).to_have_text("Take setup picture", timeout=15000)
+    expect(timer).to_have_text("Timer: 3 s")
+    main.tap()
+    expect(main).to_have_text("Hands away… 3")
+    expect(page.locator("#guide-title")).to_have_text("Mark the mat", timeout=15000)
+
+    page.locator("#bar-side").tap()  # Start again.
+    timer.tap()
+    expect(timer).to_have_text("Timer: off")
+    page.reload()
+    page.locator("#bar-main").tap()
+    expect(timer).to_have_text("Timer: off", timeout=15000)
+    context.close()
+
+
+@pytest.mark.parametrize("key", ["Enter", "Space", "AudioVolumeUp"])
+def test_a_shutter_key_takes_the_picture_at_once(phone, key):
+    find_with_timer(phone)
+    main = phone.locator("#bar-main")
+
+    if key == "AudioVolumeUp":
+        phone.evaluate("key => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))", key)
+    else:
+        phone.keyboard.press(key)
+    expect(phone.locator("#countdown")).to_be_hidden()
+    expect(main).to_have_text("New 3D photo", timeout=15000)
+
+    phone.keyboard.press("Tab")  # Someone using only the keyboard still presses the chosen key.
+    phone.locator("#bar-more").focus()
+    phone.keyboard.press("Enter")
+    expect(phone.locator("#more")).to_be_visible()

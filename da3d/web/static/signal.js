@@ -17,9 +17,16 @@ export function signalCapture() {
   flash.getBoundingClientRect(); // Restarts the animation.
   flash.classList.add('on');
   navigator.vibrate?.(120); // Not on iPhones.
+  beep([[0, 880], [0.11, 1320]]);
+}
+
+/** One short sound for each second before a picture. */
+export const signalCount = () => beep([[0, 660]]);
+
+function beep(tones) {
   if (audio?.state !== 'running') return;
   const now = audio.currentTime;
-  for (const [start, pitch] of [[0, 880], [0.11, 1320]]) {
+  for (const [start, pitch] of tones) {
     const tone = audio.createOscillator();
     const volume = audio.createGain();
     tone.frequency.value = pitch;

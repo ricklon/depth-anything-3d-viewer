@@ -81,6 +81,11 @@ connection too. Measuring still needs the computer that runs `da3d ui`.
 If the camera is blocked, allow it for the page (the icon beside the address) and for the browser in
 the phone's own settings.
 
+Pictures are taken 3 seconds after you press the key, so that you can move your hand away and hold still.
+Each second beeps. Press **Timer: 3 s** on the picture to turn this off; the phone remembers it. Enter or
+Space on a Bluetooth keyboard takes the picture at once, and so does a shutter remote that sends Enter.
+Browsers usually keep the phone's volume buttons to themselves.
+
 Turn off **Keep it automatically** under **More** to press **Keep this picture** yourself.
 **Keep sliding** carries on after a picture was kept, to improve on it.
 

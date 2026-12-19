@@ -45,10 +45,11 @@
 .phone:not(.marked) #pair-setup { display: none; }
 
 /* The keys at the bottom */
-.phone #bar { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 8px max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) var(--edge); background: var(--cr-deep); border-top: var(--cr-edge); }
+.phone #bar { position: relative; display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 8px max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) var(--edge); background: var(--cr-deep); border-top: var(--cr-edge); }
 .phone #bar .cr-btn { min-height: 54px; padding: 0 12px; line-height: 1.15; font-size: 14px; }
 .phone #bar #bar-main { font-size: 16px; }
 .phone #bar .none { display: none; }
+.phone #bar #timer { position: absolute; right: 12px; bottom: calc(100% + 12px); min-height: 46px; }
 .phone #bar .none ~ #bar-main { grid-column: 1 / 3; }
 
 /* Sheets */
