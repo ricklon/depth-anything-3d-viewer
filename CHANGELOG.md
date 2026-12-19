@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: on a phone, set up its camera from one tilted picture of the mat, drag to aim with a magnifier, and slide until picture 2 is kept automatically
 - Browser UI: installs as an app on a phone, which keeps a copy of the page and fetches the 3D library only for Live view
 - `da3d ui --log` prints what each device asks for, and problems that its page reports
+- Browser UI: on a phone, Take 3D photo in Live view turns the camera off and leaves a 3D scene to turn around
 - Browser UI: Match by hand, for touch screens without a Shift key
 - Browser UI: the Coachable Robots look, with day and night modes
 - `da3d ui --allow-host`: open the browser UI from your other devices through Tailscale Serve

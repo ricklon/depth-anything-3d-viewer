@@ -101,19 +101,23 @@ export class DepthScene {
     const previous = this.depth;
     this.depth = depth;
     const resized = !previous || previous.width !== depth.width || previous.height !== depth.height;
-    if (resized) {
-      uniforms.depthMap.value?.dispose();
+    const size = `${sourceCanvas.width}x${sourceCanvas.height}`;
+    if (uniforms.colorMap.value?.image !== sourceCanvas || size !== this.colorSize) {
+      this.colorSize = size; // The picture may be sharper than its depth.
       uniforms.colorMap.value?.dispose();
-      const map = new THREE.DataTexture(
-        depth.values, depth.width, depth.height, THREE.RedFormat, THREE.FloatType,
-      );
-      map.internalFormat = 'R32F';
-      uniforms.depthMap.value = map;
       const color = new THREE.CanvasTexture(sourceCanvas);
       color.flipY = false;
       color.generateMipmaps = false;
       color.minFilter = THREE.LinearFilter;
       uniforms.colorMap.value = color;
+    }
+    if (resized) {
+      uniforms.depthMap.value?.dispose();
+      const map = new THREE.DataTexture(
+        depth.values, depth.width, depth.height, THREE.RedFormat, THREE.FloatType,
+      );
+      map.internalFormat = 'R32F';
+      uniforms.depthMap.value = map;
       uniforms.frame.value.set(depth.width, depth.height);
     }
     uniforms.depthMap.value.image.data = depth.values;

@@ -309,7 +309,8 @@ def test_live_view_and_turning_the_phone(phone):
     expect(phone.locator("#stats")).to_be_empty()
     phone.get_by_role("button", name="Live view").tap()
     expect(phone.locator("#stats")).to_contain_text("fps")
-    expect(main).to_have_text("Stop")
+    expect(main).to_have_text("Take 3D photo")
+    expect(phone.locator("#bar-side")).to_have_text("Stop")
     fits(phone)
     phone.get_by_role("button", name="Two pictures").tap()
     expect(phone.locator("#stats")).to_be_empty()
@@ -464,3 +465,42 @@ def test_a_search_that_nobody_waits_for_is_stopped(phone, monkeypatch):
     assert not stopped.wait(1)
     phone.evaluate("window.search.abort()")
     assert stopped.wait(3)
+
+
+def test_a_3d_photo_turns_the_camera_off_and_can_be_turned(phone):
+    phone.evaluate(
+        """() => {
+            const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            navigator.mediaDevices.getUserMedia = async (wanted) => (window.stream = await open(wanted));
+        }"""
+    )
+    main, status = phone.locator("#bar-main"), phone.locator("#status")
+    phone.locator("#phone-tabs").get_by_role("button", name="Live view").tap()
+    main.tap()
+    expect(main).to_have_text("Take 3D photo", timeout=15000)
+    main.tap()
+    expect(main).to_have_text("New 3D photo", timeout=15000)
+    expect(status).to_have_text("Your 3D photo. Drag to turn it, pinch to zoom.")
+    assert phone.evaluate("window.stream.getTracks().map((track) => track.readyState)") == ["ended"]
+    fits(phone)
+
+    view, finger = phone.locator("#view"), Finger(phone)
+    phone.wait_for_timeout(1000)  # The flash is over.
+    before = view.screenshot()
+    box = view.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    finger.send("touchStart", (x, y))
+    for step in range(1, 7):
+        finger.send("touchMove", (x + 15 * step, y + 5 * step))
+        phone.wait_for_timeout(20)
+    finger.send("touchEnd")
+    phone.wait_for_timeout(200)
+    turned = view.screenshot()
+    assert turned != before
+    phone.locator("#reset-view").tap()
+    phone.wait_for_timeout(200)
+    assert view.screenshot() == before
+    main.tap()
+    expect(main).to_have_text("Take 3D photo", timeout=15000)
+    phone.locator("#bar-side").tap()
+    expect(main).to_have_text("Start camera")

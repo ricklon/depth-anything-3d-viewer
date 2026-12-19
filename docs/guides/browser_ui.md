@@ -55,6 +55,10 @@ The first measurement on a new phone should be something you know the height of.
 **Results**, in **Measured by hand**, and press **Calibrate**. One tilted picture gets the focal length
 close; a known height makes it exact.
 
+For a 3D photo, choose **Live view**, press **Start camera**, then **Take 3D photo** and hold still. The
+camera turns off, and you can drag to turn the photo and pinch to zoom. Its shape is an estimate from
+one picture, so use two pictures to measure.
+
 To open the page from an icon, use **Install as an app** under **More**, or your browser's own menu
 (**Add to Home Screen** on an iPhone). The phone keeps a copy of the page, so it opens on a poor
 connection too. Measuring still needs the computer that runs `da3d ui`.

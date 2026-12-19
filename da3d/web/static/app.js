@@ -5,7 +5,7 @@ import { PairHeights } from './pair.js';
 import { PhoneLayout } from './phone.js';
 import { decodeDepth } from './protocol.js';
 import { report } from './report.js';
-import { allowSound, stayAwake } from './signal.js';
+import { allowSound, signalCapture, stayAwake } from './signal.js';
 import { FrameSource, frameScale } from './source.js';
 import { formatLength } from './units.js';
 
@@ -20,6 +20,8 @@ let info = { encoder: 'vits', relative: true, metric: true };
 let run = null; // The current session; null when stopped.
 let file = null;
 let latestSource = '';
+let photo = null; // The picture of a 3D photo, while one is shown.
+let liveDetail = null; // The 3D detail to go back to after a photo.
 let latest = null; // The newest depth, kept after stopping so it can still be measured.
 
 // --- Calibration ------------------------------------------------------------
@@ -100,9 +102,16 @@ const phone = new PhoneLayout({
     allowSound();
     if (name === 'start') start();
     else if (name === 'stop') stop();
+    else if (name === 'photo') takePhoto();
     else pair.act(name);
   },
-  liveGuide: () => ({ main: run ? { label: 'Stop', act: 'stop' } : { label: 'Start camera', act: 'start' }, side: null }),
+  liveGuide() {
+    const stopKey = { label: 'Stop', act: 'stop' };
+    if (run?.shot) return { main: { label: 'Hold still…' }, side: stopKey };
+    if (run) return { main: run.times.length ? { label: 'Take 3D photo', act: 'photo' } : { label: 'Starting…' }, side: stopKey };
+    if (photo) return { main: { label: 'New 3D photo', act: 'start' }, side: null };
+    return { main: { label: 'Start camera', act: 'start' }, side: null };
+  },
   onChange() {
     useModelIfNeeded();
     pair.refresh();
@@ -217,6 +226,8 @@ function modelRequest() {
 
 async function start() {
   stop();
+  if (photo) $('detail').value = liveDetail;
+  photo = null;
   grid.close();
   const session = { socket: null, times: [], timer: null };
   run = session;
@@ -281,7 +292,11 @@ function connect(session) {
       showStatus();
     } else {
       try {
-        showFrame(session, decodeDepth(event.data));
+        const depth = decodeDepth(event.data);
+        if (session.shot?.sent) return showPhoto(session, depth);
+        const isFirst = !session.times.length;
+        showFrame(session, depth);
+        if (isFirst) phone.update();
       } catch (error) {
         return fail(error.message);
       }
@@ -297,11 +312,42 @@ function connect(session) {
   };
 }
 
+/** Take one sharp picture, then turn the camera off and leave it as a 3D scene to turn around. */
+async function takePhoto() {
+  const session = run;
+  if (!session || session.shot) return;
+  session.shot = { still: null, sent: false };
+  phone.update();
+  await source.sharpen();
+  if (run !== session) return;
+  session.shot.still = source.still();
+  signalCapture();
+}
+
+async function showPhoto(session, depth) {
+  await load3d();
+  if (run !== session) return;
+  photo = session.shot.still;
+  if (scene && isFlat()) document.querySelector('input[value=mesh]').checked = true;
+  liveDetail = $('detail').value;
+  $('detail').value = $('detail').max; // It is drawn once, so it can be finer.
+  showFrame(session, depth);
+  applySettings();
+  stop();
+  showStatus('Your 3D photo. Drag to turn it, pinch to zoom.');
+  scene?.resize(); // The message takes some of its room.
+  scene?.resetView();
+}
+
 /** One frame is in flight at a time, so a slow model drops frames instead of lagging. */
 async function sendFrame(session) {
   const { socket } = session;
   if (run !== session || !socket) return;
-  if (!source.draw()) {
+  const { shot } = session;
+  if (shot?.still) {
+    source.use(shot.still);
+    shot.sent = true;
+  } else if (!source.draw()) {
     session.timer = setTimeout(() => sendFrame(session), 4);
     return;
   }
@@ -323,7 +369,7 @@ function showFrame(session, depth) {
   drawDepth($('depth-preview'), depth);
   drawFlatView();
   const { scale } = getCalibration(session.source);
-  scene?.update(source.canvas, depth.metric
+  scene?.update(photo ?? source.canvas, depth.metric
     ? { ...depth, low: depth.low * scale, high: depth.high * scale, median: depth.median * scale } : depth);
   measurements.update({ depth, source: session.source });
 

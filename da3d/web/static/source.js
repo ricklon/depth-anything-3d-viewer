@@ -122,6 +122,26 @@ export class FrameSource {
     });
   }
 
+  /** Ask the camera for a larger picture, for a photo. Wait until it arrives, but not for long. */
+  async sharpen() {
+    const { media } = this;
+    const track = media?.srcObject?.getVideoTracks()[0];
+    if (!track) return;
+    const before = media.videoWidth;
+    try {
+      await track.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } });
+    } catch { return; } // The usual size will do.
+    for (let wait = 0; wait < 15 && this.media === media && media.videoWidth === before; wait++) {
+      await new Promise((done) => { setTimeout(done, 100); });
+    }
+  }
+
+  /** Make a still the frame that the model gets. */
+  use(still) {
+    this.#fit(still.width, still.height);
+    this.#paint(still);
+  }
+
   /** The current picture at full size, for measuring. */
   still() {
     const { media, canvas } = this;
