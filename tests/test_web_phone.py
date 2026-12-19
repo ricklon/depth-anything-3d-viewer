@@ -1,16 +1,24 @@
 """Measures with the phone layout in Chromium, using real touch events."""
 
+import base64
 import json
 import re
+import shutil
+import threading
+import time
 
 import cv2
+import numpy as np
 import pytest
 
 pytest.importorskip("fastapi")
 playwright_api = pytest.importorskip("playwright.sync_api")
 
-from test_web_browser import browser, url  # noqa: E402, F401
+from test_web_browser import browser, served, url  # noqa: E402, F401
 from web_fakes import grid_picture  # noqa: E402
+
+from da3d.web import server  # noqa: E402
+from da3d.web.match import Abandoned, is_abandoned  # noqa: E402
 
 pytestmark = pytest.mark.browser
 expect = playwright_api.expect
@@ -21,6 +29,13 @@ PHONE = {
 # Printing that makes the mat recognisable, and a 30 mm high block.
 TOPS = [(-0.08, -0.06, 0.04, 0), (0.14, 0.01, 0.03, 0), (0.0, 0.085, 0.035, 0), (0.03, 0.082, 0.045, 0.03)]
 MARKS = [(0.0525, 0.1045, 0.03), (0.14, 0.01, 0.0)]
+
+
+# Playwright's own way to wait is blocked by the page's security policy.
+PAGE_IS_KEPT = """() => new Promise((done) => {
+    const check = () => (navigator.serviceWorker.controller?.state === 'activated' ? done() : setTimeout(check, 50));
+    check();
+})"""
 
 
 def shot(tilt, x, tops=TOPS):
@@ -344,8 +359,7 @@ def test_the_page_is_small_and_opens_without_a_connection(browser, url):  # noqa
     assert not any("/three/" in name for name, _ in got)
     assert sum(size for _, size in got) < 250_000
 
-    page.evaluate("navigator.serviceWorker.ready")
-    page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
+    page.evaluate(PAGE_IS_KEPT)
     context.set_offline(True)
     page.reload()
     expect(page.locator("#guide-title")).to_have_text("Start the camera")
@@ -378,3 +392,75 @@ def test_a_blocked_camera_explains_where_to_allow_it(phone):
     phone.locator("#bar-main").tap()
     expect(phone.locator("#status")).to_contain_text("The camera is blocked. Allow it for this page")
     expect(phone.locator("#bar-main")).to_have_text("Start camera")
+
+
+def test_a_phone_that_kept_the_page_moves_to_a_new_version(browser, tmp_path, monkeypatch):  # noqa: F811
+    copy = tmp_path / "static"
+    shutil.copytree(server.STATIC_DIR, copy)
+    monkeypatch.setattr(server, "STATIC_DIR", copy)
+    with served() as address:
+        context = browser.new_context(**PHONE)
+        page = context.new_page()
+        page.goto(address)
+        title = page.locator("#guide-title")
+        expect(title).to_have_text("Start the camera")
+        page.evaluate(PAGE_IS_KEPT)
+        guide = copy / "guide.js"
+        guide.write_text(guide.read_text().replace("Start the camera", "Begin here"))
+        page.reload()
+        expect(title).to_have_text("Begin here", timeout=15000)
+        context.close()
+
+
+def wait_for_line(page, lines, *words):
+    for _ in range(100):
+        if any(all(word in line for word in words) for line in lines):
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError(f"No line with {words} in {lines}")
+
+
+def test_problems_on_a_phone_are_reported_to_the_computer(browser):  # noqa: F811
+    lines = []
+    with served(log=lines.append) as address:
+        context = browser.new_context(**PHONE)
+        page = context.new_page()
+        page.route("**/units.js", lambda route: route.abort())
+        page.goto(address)
+        wait_for_line(page, lines, "Did not arrive", "app.js")
+        page.unroute("**/units.js")
+        page.goto(address)
+        expect(page.locator("body[data-ready]")).to_be_attached()
+        wait_for_line(page, lines, "SAYS Ready", "phone layout")
+        context.close()
+    assert any("GET /app.js 200" in line for line in lines)
+
+
+def test_a_search_that_nobody_waits_for_is_stopped(phone, monkeypatch):
+    began, stopped = threading.Event(), threading.Event()
+
+    def search(*_):
+        began.set()
+        for _ in range(100):
+            if is_abandoned.get()():
+                stopped.set()
+                raise Abandoned
+            time.sleep(0.1)
+
+    monkeypatch.setattr(server, "find_spots", search)
+    picture = base64.b64encode(cv2.imencode(".jpg", shot(10, 0)[0])[1]).decode()
+    camera = {
+        "focal": 600, "middle": [320, 240], "position": [0, 0, 0.3],
+        "rotation": np.diag([1, -1, -1]).tolist(),
+    }
+    phone.evaluate(
+        """(body) => {
+            window.search = new AbortController();
+            fetch('/api/match', { method: 'POST', body, signal: window.search.signal }).catch(() => {});
+        }""",
+        json.dumps({"pictures": [picture] * 2, "cameras": [camera] * 2}),
+    )
+    assert began.wait(5)
+    assert not stopped.wait(1)
+    phone.evaluate("window.search.abort()")
+    assert stopped.wait(3)

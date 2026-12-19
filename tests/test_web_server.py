@@ -244,3 +244,18 @@ def test_the_page_can_be_installed(client):
     for icon in manifest["icons"]:
         picture = cv2.imdecode(np.frombuffer(client.get(f"/{icon['src']}").content, np.uint8), 1)
         assert f"{picture.shape[1]}x{picture.shape[0]}" == icon["sizes"]
+
+
+def test_the_log_names_the_device_and_stays_on_one_line():
+    lines = []
+    app = create_app(lambda metric: FakeEstimator(metric), INFO, log=lines.append)
+    phone = {"user-agent": "Mozilla/5.0 (Android 17; Mobile) Firefox/162.0", "x-forwarded-for": "100.64.0.9"}
+    with TestClient(app, base_url="http://localhost") as client:
+        client.get("/app.js", headers=phone)
+        assert client.post("/api/report", content="Broken\n12:00:00 made up", headers=phone).status_code == 204
+        assert client.post("/api/report", content="x", headers={"origin": "https://evil.test"}).status_code == 403
+        assert client.post("/api/report", content="x" * 5000).status_code == 413
+    assert lines == [
+        "100.64.0.9 Firefox/Android localhost GET /app.js 200",
+        "100.64.0.9 Firefox/Android SAYS Broken 12:00:00 made up",
+    ]

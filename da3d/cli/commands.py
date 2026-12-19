@@ -1573,7 +1573,7 @@ def ui_command(args):
     except ValueError as error:
         sys.exit(f"Error: {error}. Give the name only, such as mypc.example.ts.net")
 
-    run(args.encoder, Path(args.checkpoints_dir), args.port, get_device(), allow_hosts)
+    run(args.encoder, Path(args.checkpoints_dir), args.port, get_device(), allow_hosts, args.log)
 
 
 def demo_command(args):
@@ -1744,6 +1744,8 @@ Examples:
     ui_parser.add_argument('--allow-host', action='append', default=[], metavar='NAME',
                           help='Also answer to this host name, for a private proxy such as '
                                'Tailscale Serve (repeatable)')
+    ui_parser.add_argument('--log', action='store_true',
+                          help='Print what each device asks for, and problems that its page reports')
     ui_parser.set_defaults(func=ui_command)
 
     # View3D command

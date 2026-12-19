@@ -4,6 +4,7 @@ import { Measurements } from './measurements.js';
 import { PairHeights } from './pair.js';
 import { PhoneLayout } from './phone.js';
 import { decodeDepth } from './protocol.js';
+import { report } from './report.js';
 import { allowSound, stayAwake } from './signal.js';
 import { FrameSource, frameScale } from './source.js';
 import { formatLength } from './units.js';
@@ -131,6 +132,7 @@ function load3d() {
 function showStatus(text = '', isError = false) {
   $('status').textContent = text;
   $('status').classList.toggle('error', isError);
+  if (isError) report(`Shown: ${text}`);
 }
 
 function explain(error) {
@@ -201,6 +203,7 @@ async function openSource(onEnded) {
   const { deviceId, width, height, zoom } = track.getSettings();
   $('source').value = `camera:${deviceId}`;
   $('camera-details').textContent = `${track.label}, ${width} × ${height} pixels${zoom ? `, zoom ${zoom}` : ''}.`;
+  report(`Camera: ${$('camera-details').textContent}`);
   loadCalibration();
 }
 
@@ -586,3 +589,4 @@ addEventListener('beforeinstallprompt', (event) => {
   $('install').onclick = () => { event.prompt(); $('install').hidden = true; };
 });
 document.body.dataset.ready = 'true';
+report(`Ready, ${innerWidth} × ${innerHeight}${phone.active ? ', phone layout' : ''}, secure: ${isSecureContext}`);

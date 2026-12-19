@@ -29,6 +29,8 @@ Then open `https://mypc.example.ts.net`.
 
 - The page uses the camera of the device that shows it, so calibrate each device. For phones, see
   [Measure with a phone](#measure-with-a-phone).
+- If a page does not load, or misbehaves, add `--log`. It prints what each device asks for, and any
+  problems that its page reports. No line at all means that the device never reached this computer.
 - Sessions and calibrations stay in each browser. Move sessions with **Save to file**.
 - One live view works at a time. Starting another stops the first.
 - There is no login. Anyone your tailnet's rules let reach this computer can use the page. Do not use

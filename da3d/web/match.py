@@ -1,6 +1,8 @@
 """Find the same spots in two pictures of a grid, and their heights above it."""
 
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from typing import Callable
 
 import cv2
 import numpy as np
@@ -20,6 +22,13 @@ MAX_SEARCH_SIDE = 720  # Pixels. Searching whole pictures larger than this is sl
 SPOT_SPACING = 5
 RETURN_PIXELS = 2.0  # How far matching back may land from where it started.
 REACH = 6  # Pixels from a click to search for a better spot.
+
+# Searching takes seconds. The server sets this to stop a search that nobody waits for.
+is_abandoned: ContextVar[Callable[[], bool]] = ContextVar("is_abandoned", default=lambda: False)
+
+
+class Abandoned(Exception):
+    """The search was stopped, because is_abandoned said so."""
 
 
 @dataclass(frozen=True)
@@ -109,6 +118,8 @@ def _scores(pictures, views, heights, points) -> tuple[np.ndarray, np.ndarray]:
     limits = np.array(pictures[1].shape[::-1]) - 1 - half
     second = pictures[1].astype(np.float32)
     for index, trial in enumerate(heights):
+        if is_abandoned.get()():
+            raise Abandoned
         homography = _between(*views, trial)
         seen = _move(points, homography)
         inside = ((seen >= half) & (seen <= limits)).all(axis=1)

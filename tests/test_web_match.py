@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from web_fakes import INFO, FakeEstimator, grid_picture  # noqa: E402
 
 from da3d.web.grid import measure_grid  # noqa: E402
-from da3d.web.match import View, find_spots  # noqa: E402
+from da3d.web.match import Abandoned, View, find_spots, is_abandoned  # noqa: E402
 from da3d.web.server import create_app  # noqa: E402
 
 TOP = (0.03, 0.082, 0.045, 0.03)
@@ -114,3 +114,20 @@ def test_endpoint_rejects_other_sites_and_bad_requests(pair):
     assert post(pair, near=["nan", 5]).status_code == 400
     for camera in (below, skewed, {}, None, {**cameras[0], "focal": "nan"}):
         assert post(pair, cameras=[camera, cameras[1]]).status_code == 400
+
+
+def test_an_abandoned_search_stops(pair):
+    pictures, cameras, _ = pair
+    looks = []
+
+    def check():
+        looks.append(1)
+        return len(looks) == 3
+
+    token = is_abandoned.set(check)
+    try:
+        with pytest.raises(Abandoned):
+            find_spots(pictures, [View.from_dict(camera) for camera in cameras])
+    finally:
+        is_abandoned.reset(token)
+    assert len(looks) == 3

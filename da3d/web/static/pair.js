@@ -317,6 +317,7 @@ export class PairHeights {
 
   #unmatch() {
     this.run = null;
+    this.search?.abort();
     this.restoring = null;
     this.pending = null;
     this.points = [];
@@ -1053,10 +1054,10 @@ export class PairHeights {
   }
 
   /** Spots the server can see in both pictures: all of them, or the one at a click. */
-  async #findSpots(near = null, views = this.views) {
+  async #findSpots(near = null, views = this.views, signal = null) {
     const pictures = views.map(({ canvas }) => base64(canvas, 0.95));
     const response = await fetch('/api/match', {
-      method: 'POST', body: JSON.stringify({ pictures, cameras: views.map(({ camera }) => camera), near }),
+      method: 'POST', body: JSON.stringify({ pictures, cameras: views.map(({ camera }) => camera), near }), signal,
     });
     if (!response.ok) throw new Error();
     return (await response.json()).spots;
@@ -1118,13 +1119,15 @@ export class PairHeights {
   async #showSpots() {
     const { views } = this;
     const cameras = views.map(({ camera }) => camera);
+    this.search?.abort(); // The server would carry on with it, which slows everything after.
+    const { signal } = this.search = new AbortController();
     this.finding = true;
     this.refresh();
     let spots = [];
     try {
-      spots = await this.#findSpots();
+      spots = await this.#findSpots(null, views, signal);
     } catch { /* Points can still be clicked, and a click reports the problem. */ }
-    if (this.live || this.views.some((view, index) => view?.camera !== cameras[index])) return;
+    if (signal.aborted || this.live || this.views.some((view, index) => view?.camera !== cameras[index])) return;
     this.finding = false;
     this.spots = spots;
     if (this.pending) this.#draw();

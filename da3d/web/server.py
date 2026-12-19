@@ -24,6 +24,7 @@ from fastapi import (
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import HTTPConnection
@@ -32,7 +33,7 @@ from da3d.web.export import PARTS, SMOOTHING, export_scan
 from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
 from da3d.web.live import follow
 from da3d.web.locate import locate_block
-from da3d.web.match import View, find_spots
+from da3d.web.match import Abandoned, View, find_spots, is_abandoned
 from da3d.web.protocol import encode_depth
 from da3d.web.scan import ScanError, scan_object
 
@@ -182,6 +183,49 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
+def _plain(text: str, limit: int) -> str:
+    """Text from another device, made safe to print on one line."""
+    return "".join(c if c.isprintable() else " " for c in text[:limit])
+
+
+def _describe_device(request: Request) -> str:
+    """Which device asked: the address that a proxy passes on, and its browser."""
+    address = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")
+    agent = request.headers.get("user-agent", "")
+    browsers = {"Firefox/": "Firefox", "Edg/": "Edge", "Chrome/": "Chrome", "Safari/": "Safari"}
+    browser = next((name for mark, name in browsers.items() if mark in agent), "other")
+    systems = ("Android", "iPhone", "iPad", "Windows", "Macintosh", "Linux")
+    system = next((name for name in systems if name in agent), "other")
+    return f"{_plain(address, 60)} {browser}/{system}"
+
+
+class HeadersAndLog:
+    """Adds the security headers, and logs each request.
+
+    Not an @app.middleware function: inside one, is_disconnected() never becomes true.
+    """
+
+    def __init__(self, app, log: Callable[[str], None] | None) -> None:
+        self.app = app
+        self.log = log
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def send_more(message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).update(SECURITY_HEADERS)
+                if self.log and scope["path"] != "/api/report":
+                    request = Request(scope)
+                    host = _plain(request.headers.get("host", ""), 80)
+                    asked = f"{request.method} {_plain(scope['path'], 80)}"
+                    self.log(f"{_describe_device(request)} {host} {asked} {message['status']}")
+            await send(message)
+
+        await self.app(scope, receive, send_more)
+
+
 def _service_worker() -> str:
     """The script that keeps a copy of the page on a phone, and the files it keeps.
 
@@ -205,6 +249,25 @@ def _service_worker() -> str:
     )
 
 
+async def _run_for(request: Request, work: Callable, *args):
+    """Run slow work for a page, and stop it if the page goes away or changes its mind."""
+    gone = threading.Event()
+
+    async def watch() -> None:
+        while not await request.is_disconnected():
+            await asyncio.sleep(0.2)
+        gone.set()
+
+    watching = asyncio.create_task(watch())
+    is_abandoned.set(gone.is_set)  # Threads see the values of the request that starts them.
+    try:
+        return await run_in_threadpool(work, *args)
+    except Abandoned as error:
+        raise HTTPException(499, "The page stopped waiting") from error
+    finally:
+        watching.cancel()
+
+
 def host_name(text: str) -> str:
     """Check a name to answer to. Wildcards would let any website reach the app."""
     name = text.strip().lower()
@@ -214,11 +277,13 @@ def host_name(text: str) -> str:
 
 
 def create_app(
-    load_estimator: Callable[[bool], object], info: dict, allow_hosts: Sequence[str] = ()
+    load_estimator: Callable[[bool], object], info: dict, allow_hosts: Sequence[str] = (),
+    log: Callable[[str], None] | None = None,
 ) -> FastAPI:
     """Build the app. load_estimator(metric) returns a streaming depth estimator.
 
     allow_hosts are extra names to answer to, for a private proxy such as Tailscale Serve.
+    log is given a line for each request, and for each problem that a page reports.
     """
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     # Checking Host stops a remote site from reaching us by rebinding its DNS name.
@@ -229,15 +294,19 @@ def create_app(
     active: WebSocket | None = None
     scanning = asyncio.Lock()
 
-    @app.middleware("http")
-    async def add_security_headers(request, call_next):
-        response = await call_next(request)
-        response.headers.update(SECURITY_HEADERS)
-        return response
+    app.add_middleware(HeadersAndLog, log=log)
 
     @app.get("/sw.js")
     def get_service_worker() -> Response:
         return Response(_service_worker(), media_type="text/javascript")
+
+    @app.post("/api/report", status_code=204)
+    async def report(request: Request) -> None:
+        if not _same_origin(request):
+            raise HTTPException(403)
+        text = (await _read_body(request, 4000)).decode(errors="replace")
+        if log:
+            log(f"{_describe_device(request)} SAYS {_plain(text, 1000)}")
 
     @app.get("/api/info")
     def get_info() -> dict:
@@ -342,7 +411,7 @@ def create_app(
                 near = np.maximum(_parse_pixels(near, 1, frames[0])[0], 0)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
             raise HTTPException(400, "Malformed match request") from error
-        return {"spots": await run_in_threadpool(find_spots, frames, views, near)}
+        return {"spots": await _run_for(request, find_spots, frames, views, near)}
 
     @app.post("/api/scan")
     async def post_scan(request: Request) -> dict:
@@ -363,7 +432,7 @@ def create_app(
             raise HTTPException(400, "Malformed scan request") from error
         try:
             async with scanning:  # Each scan needs a few hundred megabytes.
-                scan = await run_in_threadpool(scan_object, frames, views, near, outline)
+                scan = await _run_for(request, scan_object, frames, views, near, outline)
         except ScanError as error:
             return {"error": str(error)}
         rows, width = scan["heights"].shape
@@ -441,7 +510,8 @@ def create_app(
 
 
 def run(
-    encoder: str, checkpoints_dir: Path, port: int, device: str, allow_hosts: Sequence[str] = ()
+    encoder: str, checkpoints_dir: Path, port: int, device: str, allow_hosts: Sequence[str] = (),
+    log: bool = False,
 ) -> None:
     """Serve the interface on this computer until interrupted."""
     import uvicorn
@@ -462,6 +532,9 @@ def run(
         )
         return estimator
 
+    def print_line(text: str) -> None:
+        print(time.strftime("%H:%M:%S"), text, flush=True)
+
     info = {
         "encoder": encoder,
         "device": device,
@@ -475,7 +548,7 @@ def run(
     else:
         print("Only this computer can reach it.\n")
     uvicorn.run(
-        create_app(load_estimator, info, allow_hosts),
+        create_app(load_estimator, info, allow_hosts, print_line if log else None),
         host="127.0.0.1",
         port=port,
         ws_max_size=MAX_MESSAGE_BYTES,

@@ -1,5 +1,6 @@
 """Drives the real page in Chromium with a fake model and Chromium's fake camera."""
 
+import contextlib
 import base64
 import json
 import re
@@ -29,7 +30,13 @@ CAMERA = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"
 
 @pytest.fixture(scope="module")
 def url():
-    config = uvicorn.Config(create_app(FakeEstimator, INFO), port=0, log_level="warning")
+    with served() as address:
+        yield address
+
+
+@contextlib.contextmanager
+def served(**options):
+    config = uvicorn.Config(create_app(FakeEstimator, INFO, **options), port=0, log_level="warning")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

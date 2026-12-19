@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: a phone layout that shows one step, one picture and one large key at a time
 - Browser UI: on a phone, set up its camera from one tilted picture of the mat, drag to aim with a magnifier, and slide until picture 2 is kept automatically
 - Browser UI: installs as an app on a phone, which keeps a copy of the page and fetches the 3D library only for Live view
+- `da3d ui --log` prints what each device asks for, and problems that its page reports
 - Browser UI: Match by hand, for touch screens without a Shift key
 - Browser UI: the Coachable Robots look, with day and night modes
 - `da3d ui --allow-host`: open the browser UI from your other devices through Tailscale Serve
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Better default depth scaling (0.5 instead of 100.0) with new scaling system
 
 ### Fixed
+- Browser UI: searches for points stop when the page no longer needs them, instead of slowing the next one
 - DA3METRIC depth is now scaled by focal length, so values are in metres
 - `--metric` with a relative DA3 model is an error instead of mislabelled output
 - Bootstrap verifies the checkpoint checksum and pins the Video-Depth-Anything commit
