@@ -5,6 +5,7 @@ import json
 import re
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import cv2
@@ -447,7 +448,7 @@ def test_heights_from_two_pictures(page, tmp_path):
     for row, (x, y, height) in zip(rows.all(), marks):
         text = row.locator("td").nth(2).inner_text().replace("−", "-")
         assert float(text.split()[0]) == pytest.approx(height * 1000, abs=1.5)
-        seen = row.locator("td").nth(6).inner_text().replace("−", "-").replace(" mm", "").split(",")
+        seen = re.findall(r"[+-][\d.]+", row.locator("td").nth(6).inner_text().replace("−", "-"))
         assert [float(v) for v in seen] == pytest.approx([x * 1000, -y * 1000], abs=1.5)
 
     # The straight line between two points at different heights, and its length along the grid.
@@ -459,7 +460,8 @@ def test_heights_from_two_pictures(page, tmp_path):
     click(0, views[0][5])
     line = page.locator("#distance-rows tr")
     expect(line).to_have_count(1)
-    values = [float(line.locator("td").nth(i).inner_text().split()[0]) for i in (2, 6, 7)]
+    result, details = (line.locator("td").nth(i).inner_text() for i in (2, 6))
+    values = [float(value) for value in re.findall(r"[\d.]+(?= mm)", f"{result} {details}")]
     across = np.subtract(marks[0], marks[1]) * 1000
     assert values == pytest.approx(
         [np.linalg.norm(across), np.hypot(*across[:2]), abs(across[2])], abs=1.5
@@ -545,7 +547,7 @@ def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
     page.set_input_files("#pair-file", tmp_path / "example.json")
     message = page.locator("#pair-message")
     expect(message).to_contain_text("The grid is 0 mm", timeout=20000)
-    expect(page.locator("#pair-steps [aria-current]")).to_have_text("Click points to measure")
+    expect(page.locator("#pair-steps [aria-current]")).to_have_text("Measure, or scan an object")
     assert page.locator(".pair-view").first.locator(".spot").count() > 20
     expect(page.locator("#pair-highest")).to_have_text(re.compile(r"^(29|3[0-3])\.\d mm$"))
 
@@ -580,7 +582,8 @@ def test_one_click_measures_a_height_from_two_pictures(page, tmp_path):
 
     with page.expect_download() as download:
         page.click("#pair-download")
-    assert download.value.path().read_text().splitlines()[2].endswith("Height 1")
+    lines = download.value.path().read_text().splitlines()
+    assert lines[0].startswith("type,name,unit,value,") and lines[2].endswith("Height 1")
     with page.expect_download() as download:
         page.click("#pair-save")
     download.value.save_as(tmp_path / "again.json")
@@ -655,6 +658,9 @@ def test_sessions_save_themselves_and_can_be_returned_to(page, tmp_path):
     check_insert()
 
     # Changing the grid, or taking a new picture, leaves measured heights in their session.
+    expect(page.locator("#pair-columns")).to_be_hidden()  # Folded away once it is done.
+    expect(page.locator("#pair-ready")).to_contain_text("5 × 3 squares of 25.4 mm")
+    page.click("#setup-open")
     page.fill("#pair-columns", "4")
     expect(message).to_contain_text("saved as “Shoe insert”")
     expect(rows).to_have_count(0)
@@ -752,7 +758,7 @@ def test_an_object_is_scanned_by_a_click_or_a_traced_outline(page, tmp_path):
     assert low[1] > low[2] and high[2] > low[2]  # Green or blue in the hollow, redder on the rim.
     assert painted[0, 0, 3] == 0
     with page.expect_download() as download:
-        page.click("#scan-download")
+        page.get_by_role("button", name="Points").click()
     lines = download.value.path().read_text().splitlines()
     assert lines[0] == "x_mm,y_mm,height_mm,measured"
     rows = [[float(value) for value in line.split(",")] for line in lines[1:]]
@@ -780,7 +786,26 @@ def test_an_object_is_scanned_by_a_click_or_a_traced_outline(page, tmp_path):
     page.select_option("#session-list", option.get_attribute("value"))
     expect(summary).to_have_text(re.compile(sizes), timeout=20000)
 
-    page.click("#scan-remove")
+    # Everything goes into one file, and the choices are kept until it is done.
+    page.click("#export-open")
+    expect(page.locator("#export-smoothing")).to_have_value("light")
+    page.locator("#export-form input[name=photo]").uncheck()
+    with page.expect_download() as download:
+        page.click("#export-save")
+    assert download.value.suggested_filename == "Insert.zip"
+    with zipfile.ZipFile(download.value.path()) as bundle:
+        assert set(bundle.namelist()) == {
+            "height_map.png", "normal_map.png", "outline.svg", "outline.dxf", "model.stl",
+            "measurements.csv", "README.txt",
+        }
+        assert bundle.read("measurements.csv").decode().splitlines()[1].startswith("length,Scan,mm,1")
+    expect(page.locator("#export")).to_be_hidden()
+
+    page.click("#scan-all")
+    expect(summary).to_have_text(re.compile(r"^(3\d\d|4[0-3]\d) mm long"), timeout=20000)
+
+    page.locator("#scan-rows").get_by_role("button", name="Remove").click()
+    expect(page.locator("#export-open")).to_be_disabled()
     expect(summary).to_be_hidden()
     expect(page.locator(".pair-view .spot").first).to_be_attached()
     page.click("#scan-trace")
@@ -792,6 +817,7 @@ def test_an_object_is_scanned_by_a_click_or_a_traced_outline(page, tmp_path):
     page.keyboard.press("Backspace")
     page.mouse.click(*point((x - 20, y + 30)))
     page.mouse.click(*point((x - 19, y - 29)))  # Close to the first point.
+    expect(page.locator("#loupe")).to_be_hidden()
     expect(summary).to_have_text(re.compile(r"(3[89]|4[0-3])\.\d mm long, 2[6-9]\.\d mm wide"), timeout=20000)
     page.keyboard.press("Escape")
     page.click("#scan-trace")
@@ -854,6 +880,7 @@ def test_the_grid_is_recognised_in_new_pictures(page, tmp_path):
         corners = [[float(v) - 0.5 for v in point.split(",")] for point in points.split()]
         assert corners == pytest.approx(shots[2 + index][1][:4], abs=2.5)
 
+    page.click("#setup-open")
     page.click("#pair-restart")
     expect(message).to_contain_text("Picture 1: click")
 
@@ -913,11 +940,32 @@ def test_switching_source_mid_frame_keeps_working(page, monkeypatch):
     expect(page.locator("#stats")).to_contain_text("fps")
 
 
+def test_the_toolbox_enables_the_tools_of_the_mode(page):
+    estimate = ["#measure", "#surface-open", "#grid-open"]
+    exact = ["#height-open", "#distance-open", "#scan-pick", "#scan-trace", "#scan-all", "#export-open"]
+    expect(page.locator("#pair-close")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#measure")).to_be_enabled()
+    for tool in exact + estimate[1:]:
+        expect(page.locator(tool)).to_be_disabled()
+        assert page.locator(tool).get_attribute("title")  # Says why.
+    page.click("#measure")
+    for tool in estimate:
+        expect(page.locator(tool)).to_be_enabled()
+    page.click("#pair-open")
+    for tool in estimate + exact:
+        expect(page.locator(tool)).to_be_disabled()
+    expect(page.locator("#height-open")).to_have_attribute(
+        "title", "Take two pictures and match the grid first."
+    )
+    page.click("#pair-close")
+    expect(page.locator("#measure")).to_be_enabled()
+
+
 def test_two_pictures_need_a_calibrated_camera(page):
     begin(page, "pattern")
     page.click("#measure")
     page.click("#pair-open")
     page.get_by_role("button", name="Take picture 1").click()
     expect(page.locator("#pair-message")).to_contain_text("Calibrate from grid")
-    page.get_by_role("button", name="Back to live view").click()
+    page.get_by_role("button", name="Live view").click()
     expect(page.locator("#overlay")).to_be_visible()

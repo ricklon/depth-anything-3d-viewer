@@ -17,6 +17,7 @@ AGREE_PIXELS = 0.75  # How closely matching back must give the same height.
 MIN_RAISED = 0.002  # Metres above the grid.
 RAISED_PIXELS = 0.6
 EDGE = 7  # Pixels either side of the rough outline where colour decides.
+GAP = 9  # Pixels. Smaller plain places on an object are bridged.
 NECK = 6  # Pixels. Parts joined by less than twice this are separate objects.
 RIM = 4  # Pixels inside the outline that see a mixture of the object and the grid.
 MIN_AREA = 150  # Pixels.
@@ -134,11 +135,14 @@ def _part_at(mask: np.ndarray, at, reach: int) -> np.ndarray | None:
     return _fill(mask.shape, part[:, 0]).astype(np.uint8)
 
 
-def _find_object(picture, heights, at, raised) -> np.ndarray:
+def _find_object(picture, heights, agreed, at, raised) -> np.ndarray:
     """The raised object at a pixel: height finds it, then colour sharpens its edge."""
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     level = cv2.medianBlur(heights.astype(np.float32), 5)
-    high = cv2.morphologyEx((level > raised).astype(np.uint8), cv2.MORPH_OPEN, disc)
+    # Plain areas get random heights, so only use those that both pictures support.
+    high = ((level > raised) & agreed).astype(np.uint8)
+    high = cv2.morphologyEx(high, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (GAP, GAP)))
+    high = cv2.morphologyEx(high, cv2.MORPH_OPEN, disc)
     rough = _part_at(high, at, 4)
     if rough is None:
         raise ScanError(
@@ -227,9 +231,13 @@ def scan_object(pictures, views, at=None, outline=None) -> dict:
     if outline is None:
         at = (np.asarray(at, float) + 0.5) * scale - 0.5
         raised = max(MIN_RAISED, RAISED_PIXELS * pixel)
-        mask = _find_object(pictures[0], heights, at, raised)
+        mask = _find_object(pictures[0], heights, agreed, at, raised)
     else:
         mask = _fill(heights.shape, (np.asarray(outline, float) + 0.5) * scale - 0.5)
+        # Nothing is known about what only the first picture shows.
+        both = np.full(grays[1].shape, 255, np.uint8)
+        flags = cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP
+        mask &= cv2.warpPerspective(both, _between(*views, 0.0), mask.shape[::-1], flags=flags) > 0
     if mask.sum() < MIN_AREA:
         raise ScanError("That outline is too small to scan.")
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * RIM + 1, 2 * RIM + 1))

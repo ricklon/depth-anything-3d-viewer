@@ -42,7 +42,18 @@ terminal command. Check its `--camera-id`: terminal commands number cameras them
 
 ## Measuring
 
-Press **Measure**. This opens the camera picture and turns on metric depth.
+The toolbox above the picture has every tool. Tools that do not suit the current mode are greyed out;
+point at one to see why.
+
+| Group | Tools | Needs |
+|---|---|---|
+| **Live view**: Estimate | Distance and size, Set surface, Calibrate from grid | The metric model. Rough sizes only |
+| **Two pictures**: Measure | Height, Distance, Scan object, Trace object, Scan everything | Two pictures of a grid |
+| Export | Height map, normal map, photo, outline, 3D model | A scan |
+
+### Estimates from the live view
+
+Press **Distance and size**. This opens the camera picture and turns on metric depth.
 
 - **Click** for the distance at that spot (the median of a 5×5 pixel patch).
 - **Drag a box** around an object for its distance, width and height.
@@ -97,12 +108,12 @@ different distances, not to measure parts.
 
 ### Accurate heights from two pictures
 
-**Heights from 2 pictures** does not use the depth model. Tall points shift more than low ones when
+**Two pictures** does not use the depth model. Tall points shift more than low ones when
 the camera moves, and the grid turns that shift into a height.
 
 1. Calibrate each camera you will use with **Calibrate from grid**, entering a tape-measured
    distance. A focal length that is 5% out makes heights about 5% out.
-2. Press **Heights from 2 pictures**, then **Take picture 1**.
+2. Press **Two pictures** in the toolbox, then **Take picture 1**.
 3. Keep the objects still. Move the camera about 100 mm sideways, at a similar distance, and take
    picture 2. A second calibrated camera works too: choose it under **Source** and press **Start**.
 4. Click the four outside corners of the same block in both pictures. Click the same corner first in
@@ -112,11 +123,12 @@ the camera moves, and the grid turns that shift into a height.
 
    The page remembers the last matched grid. If your mat has something to recognise, such as numbers
    or a logo, it finds the same block in new pictures and steps 4 and 5 are done for you. Check that
-   the dashed block is on the same squares in both pictures. If not, press **Click corners again**.
+   the dashed block is on the same squares in both pictures. If not, press **Change**, then **Click corners again**.
 6. Coloured points appear where the page found the same spot in both pictures: blue is on the grid,
    red is the highest. In picture 1, click one, or any other corner or mark, to add its height.
 
-**Back to live view**, at the top right, leaves this mode. Your session stays as it is.
+**Live view** in the toolbox leaves this mode. Your session stays as it is. All results are in one table,
+and **Download CSV** saves them together.
 
 There is no surface to set here: the grid is 0 mm. **Set surface** belongs to the single-picture
 measurements, whose heights are only estimates.
@@ -143,7 +155,7 @@ calibrated from will always look right.
 
 #### Measure a distance
 
-Press **Measure a distance**, then click both ends in picture 1. An end can be a point you already
+Press **Distance**, then click both ends in picture 1. An end can be a point you already
 measured or a new corner or mark. The table shows the straight line between them, its length along the
 grid and the height difference. Type the real length under **Measured by hand** to compare.
 
@@ -155,13 +167,15 @@ height from the scan and say "from scan". Deleting a point also deletes its dist
 A scan gives a height for every pixel of one object instead of the points you click.
 
 1. Match the grids as above.
-2. Press **Scan an object** and click the middle of it in picture 1. The page finds its outline from
+2. Press **Scan object** and click the middle of it in picture 1. The page finds its outline from
    its height and colour, and colours the object: blue is low, red is its highest part.
-3. If the outline is wrong, press **Trace an object** and click around the edge. Click the first point
+3. If the outline is wrong, press **Trace object** and click around the edge. Click the first point
    again, or double-click, to finish. Trace objects that touch each other, because their outlines can
    be joined. Backspace removes the last point.
-4. Point at the object to read a height. **Download height map** saves X, Y and height for every
+4. Point at the object to read a height. **Points**, in the scan's row, saves X, Y and height for every
    pixel as CSV, with 1 under `measured`, or 0 where the height was filled in from around it.
+
+**Scan everything** maps all that both pictures show instead of one object.
 
 The object needs some print or texture. Paler areas matched nothing and were filled in, so do not
 trust detail there. If more than 80% would be filled in, the page refuses; add tape or pen marks.
@@ -169,11 +183,30 @@ The last few pixels along every edge are always filled in, because they see obje
 
 Heights are of the top surface. Undersides, and walls that one camera cannot see, are missing. On a
 drawn insert-like shape with known heights, half of the heights were within 0.3 mm and 95% within
-3.5 mm, with the largest errors on the steep rim. Length and width were within 4 mm in 110 mm. Expect
-worse from real pictures.
+0.6 mm, not counting the last few pixels at the edge. Length and width were within about 2 mm. Expect
+worse from real pictures: on a real insert, after a camera move of only 45 mm, two heights were 1 and
+3 mm low.
 
-Moving the camera further makes heights finer. The summary shows how much one pixel of mismatch
+Moving the camera further makes heights finer. The scan's row shows how much one pixel of mismatch
 matters: at 450 mm away it was about 7 mm after a 45 mm move, and about 2 mm after 150 mm.
+
+#### Export
+
+**Export…** turns the scan into files, all seen from straight above and to scale, in one zip:
+
+| File | Use |
+|---|---|
+| `height_map.png` | Bump or displacement map, 16-bit. Black is the grid; the README gives the height of white |
+| `normal_map.png` | Surface direction for lighting, OpenGL style (green up) |
+| `photo.png` | Straightened photo that lines up with both maps |
+| `outline.svg`, `outline.dxf` | The edge at real size, for CAD or cutting |
+| `model.stl` | Solid from the grid up to the surface, in mm |
+| `measurements.csv` | Everything in the results table |
+
+Slopes exaggerate noise, so the maps and the model are smoothed. The page picks strong smoothing if
+the camera moved too little for fine detail. One pixel covers about 0.7 mm from 450 mm away, so fine
+texture is missing. The model has straight sides and a flat base: hollows underneath, such as below
+an arch, are filled. Measure a printed or cut copy before relying on its size.
 
 #### Sessions
 

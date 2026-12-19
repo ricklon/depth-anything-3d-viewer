@@ -9,10 +9,10 @@ import pytest
 pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
-from web_fakes import INFO, FakeEstimator, insert_pictures  # noqa: E402
+from web_fakes import INFO, FakeEstimator, insert_pictures, seen_heights  # noqa: E402
 
 from da3d.web.match import View  # noqa: E402
-from da3d.web.scan import ScanError, _lift, scan_object  # noqa: E402
+from da3d.web.scan import ScanError, scan_object  # noqa: E402
 from da3d.web.server import create_app  # noqa: E402
 
 
@@ -31,9 +31,7 @@ def errors(scan, view, truth, shape=(480, 640)):
     left, top = scan["corner"]
     rows, width = scan["heights"].shape
     heights[top : top + rows, left : left + width] = scan["heights"]
-    real = np.zeros(shape)
-    for _ in range(60):
-        real = truth(_lift(view, real))
+    real = seen_heights(view, truth)
     inner = cv2.erode((real > 0).astype(np.uint8), np.ones((9, 9))) > 0
     assert (~np.isnan(heights) & inner).sum() > 0.97 * inner.sum()
     return np.abs(heights - real)[inner & ~np.isnan(heights)]

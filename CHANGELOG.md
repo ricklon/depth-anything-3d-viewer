@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: find matching points in two pictures automatically, so one click measures a height
 - Browser UI: recognise the mat in new pictures, so the grid corners only need clicking once
 - Browser UI: correct a camera's focal length from one height measured by hand
+- Browser UI: a toolbox that enables the tools suited to the live view or to two pictures, with one results table
+- Browser UI: export a scan as a height map, normal map, straightened photo, outline (SVG, DXF) and 3D model (STL)
 - Browser UI: measure the straight distance between two points in a pair of pictures
 - Browser UI: scan an object for a height map, by clicking it or tracing its edge, with CSV export
 - Browser UI: give a plain spot the height of a measured point on the same surface

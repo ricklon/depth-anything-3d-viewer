@@ -73,6 +73,24 @@ def insert_height(x, y):
     return np.where(from_middle < 1, 0.008 + 0.016 * from_middle**2, 0.0)
 
 
+def seen_heights(view, truth, shape=(480, 640), highest=0.0245, step=0.0005):
+    """The height of the surface that each pixel sees first, coming down from above."""
+    from da3d.web.scan import _lift
+
+    found, below = np.zeros(shape), np.full(shape, np.nan)
+    for level in np.arange(highest, -step, -step):
+        hit = np.isnan(below) & (truth(_lift(view, np.full(shape, level))) > max(level, 0))
+        below[hit] = level
+    above = below + step
+    for _ in range(8):
+        middle = (below + above) / 2
+        under = truth(_lift(view, np.nan_to_num(middle))) > middle
+        below, above = np.where(under, middle, below), np.where(under, above, middle)
+    hit = ~np.isnan(below)
+    found[hit] = np.maximum(below[hit], 1e-6)
+    return found
+
+
 def insert_pictures(apart=0.1, away=0.45, focal=660):
     """Two pictures of that shape on a mat. Returns them in colour, their cameras, the pixel
     at its middle in the first one, and a function giving its true heights at places."""
@@ -81,17 +99,17 @@ def insert_pictures(apart=0.1, away=0.45, focal=660):
     from da3d.web.scan import _lift, _see
 
     print_ = np.random.default_rng(5).integers(40, 200, (150, 150), np.uint8)
-    pictures, cameras, middle = [], [], None
+    pictures, cameras, middle = [], [], np.array([0.02, 0.035])
+
+    def truth(place):
+        return insert_height(place[..., 0] - middle[0], place[..., 1] - middle[1])
+
     for side, tilt in ((apart / 2, 8), (-apart / 2, 4)):
         picture, places = grid_picture(focal, tilt, away, (640, 480), move=(side, 0))
         camera = measure_grid(picture, places[:4], 5, 3, 0.0254, focal, exact=True)["camera"]
         view = View.from_dict(camera)
-        if middle is None:
-            middle = np.array([0.02, 0.035])
-        heights = np.zeros(picture.shape)
-        for _ in range(60):
-            place = _lift(view, heights)
-            heights = insert_height(*(place[..., :2] - middle).transpose(2, 0, 1))
+        heights = seen_heights(view, truth)
+        place = _lift(view, heights)
         seen = ((place[..., :2] - middle + 0.075) / 0.15 * 149).astype(np.float32)
         colour = cv2.remap(print_, seen, None, cv2.INTER_CUBIC)
         colour = np.dstack([colour // 2 + 100, colour // 2, colour // 3])
@@ -100,8 +118,4 @@ def insert_pictures(apart=0.1, away=0.45, focal=660):
         cameras.append(camera)
     first = View.from_dict(cameras[0])
     at = _see(first, np.array([*middle, 0.008]))
-
-    def truth(place):
-        return insert_height(place[..., 0] - middle[0], place[..., 1] - middle[1])
-
     return pictures, cameras, at, truth

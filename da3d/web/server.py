@@ -11,12 +11,21 @@ from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import HTTPConnection
 
+from da3d.web.export import PARTS, SMOOTHING, export_scan
 from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
 from da3d.web.locate import locate_block
 from da3d.web.match import View, find_spots
@@ -115,6 +124,35 @@ def _parse_pixels(values, count: int, frame: np.ndarray) -> np.ndarray:
     if not (pixels >= -0.5).all() or not (pixels < frame.shape[1::-1]).all():
         raise ValueError("A pixel is outside the picture")
     return pixels
+
+
+def _parse_export(body: bytes) -> dict:
+    """What export_scan needs, from a scan that was returned earlier."""
+    data = json.loads(body)
+    picture = _decode_frame(base64.b64decode(data["picture"]))
+    view = View.from_dict(data["camera"])
+    heights = np.frombuffer(base64.b64decode(data["heights"]), "<f4")
+    heights = heights.reshape(-1, int(data["width"]))
+    left, top = [int(value) for value in data["corner"]]
+    rows, width = heights.shape
+    if min(left, top) < 0 or left + width > picture.shape[1] or top + rows > picture.shape[0]:
+        raise ValueError("The scan is outside the picture")
+    known = heights[~np.isnan(heights)]
+    if len(known) < 16 or not (np.abs(known) < 0.9 * view.position[2]).all():
+        raise ValueError("Not a height map")
+    outline = data["outline"]
+    if not 3 <= len(outline) <= MAX_OUTLINE:
+        raise ValueError("Not an outline")
+    parts, smoothing, measurements = data["parts"], data["smoothing"], data.get("measurements", "")
+    if not parts or not set(parts) <= set(PARTS) or smoothing not in SMOOTHING:
+        raise ValueError("Unknown export")
+    if not isinstance(measurements, str):
+        raise ValueError("Measurements must be text")
+    return {
+        "picture": picture, "view": view, "corner": (left, top), "heights": heights,
+        "outline": _parse_pixels(outline, len(outline), picture),
+        "parts": parts, "smoothing": smoothing, "measurements": measurements,
+    }
 
 
 async def _read_body(request: Request, limit: int) -> bytes:
@@ -245,6 +283,20 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
             "heights": base64.b64encode(heights.tobytes()).decode(),
             "measured": base64.b64encode(measured.tobytes()).decode(),
         }
+
+    @app.post("/api/export")
+    async def post_export(request: Request) -> Response:
+        """A zip of maps, a photo, an outline and a 3D model of a scanned object."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 5 * MAX_MESSAGE_BYTES)
+        try:
+            wanted = _parse_export(body)
+            async with scanning:
+                bundle = await run_in_threadpool(export_scan, **wanted)
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
+            raise HTTPException(400, "Malformed export request") from error
+        return Response(bundle, media_type="application/zip")
 
     @app.websocket("/ws")
     async def depth_socket(websocket: WebSocket) -> None:

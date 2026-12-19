@@ -1,7 +1,7 @@
 // Measure heights above a grid from two pictures, without using the depth model.
 import { readExample, writeExample } from './example.js';
 import { toCsv } from './measure.js';
-import { base64, heightHue, paintScan, readScan, scanObject } from './scan.js';
+import { base64, exportScan, heightHue, paintScan, readScan, scanObject } from './scan.js';
 import { listSessions, readSession, removeSession, writeSession } from './sessions.js';
 import { distanceBetween, guideLine, measureLine, pointAtHeight, project, triangulate } from './triangulate.js';
 import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
@@ -61,7 +61,7 @@ function aroundBlock(clicks) {
 
 function download(content, type, name) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([content], { type }));
+  link.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type }));
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -87,6 +87,7 @@ export class PairHeights {
     this.mode = ''; // 'pick' or 'trace' while choosing an object to scan, 'distance' while choosing two points.
     this.distances = []; // { name, ends: two points, actual }.
     this.ends = []; // Points chosen so far for the next distance.
+    this.setupOpen = false; // Whether to show the grid settings after matching.
     this.trace = [];
     this.outline = null; // Of the scanned object. Saved, so that it can be scanned again.
     this.scan = null; // Its heights.
@@ -118,8 +119,15 @@ export class PairHeights {
     $('pair-download').onclick = () => this.#download();
     for (const mode of ['pick', 'trace']) $(`scan-${mode}`).onclick = () => this.#setMode(this.mode === mode ? '' : mode);
     $('distance-open').onclick = () => this.#setMode(this.mode === 'distance' ? '' : 'distance');
-    $('scan-remove').onclick = () => { this.#dropScan(); this.refresh(); };
-    $('scan-download').onclick = () => this.#downloadScan();
+    $('height-open').onclick = () => this.#setMode('');
+    $('scan-all').onclick = () => {
+      const { width, height } = this.sides[0].canvas;
+      this.#scan({ outline: [[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]] });
+    };
+    $('setup-open').onclick = () => { this.setupOpen = true; this.refresh(); };
+    $('export-open').onclick = () => this.#openExport();
+    $('export-cancel').onclick = () => $('export').close();
+    $('export-form').onsubmit = (event) => { event.preventDefault(); this.#export(); };
     $('pair-save').onclick = () => this.#saveFile();
     $('session-new').onclick = () => { this.#flush(); this.#startNew(); };
     $('session-delete').onclick = () => this.#deleteSession();
@@ -143,6 +151,7 @@ export class PairHeights {
         this.refresh();
       }
     });
+    this.#showTools();
   }
 
   get active() {
@@ -161,6 +170,7 @@ export class PairHeights {
     this.#flush();
     $('pair').hidden = true;
     $('loupe').hidden = true;
+    this.#showTools();
     this.onToggle();
   }
 
@@ -205,16 +215,15 @@ export class PairHeights {
       return this.ends.length ? `From point ${this.ends[0].id}. Now click the other end in picture 1. Esc cancels.`
         : 'In picture 1, click one end of the distance: a point you measured, or any corner or mark. Esc cancels.';
     }
-    if (this.mode === 'pick') return 'In picture 1, click the middle of the object. If it touches something else, use Trace an object. Esc cancels.';
+    if (this.mode === 'pick') return 'In picture 1, click the middle of the object. If it touches something else, use Trace object. Esc cancels.';
     if (this.mode === 'trace') {
       return this.trace.length < 3 ? 'In picture 1, click around the edge of the object. Esc cancels.'
         : 'Keep going around the edge. Click the first point, or double-click, to finish. Backspace removes the last point.';
     }
     if (this.notice) return this.notice;
-    if (this.scan) return 'Object scanned. Point at it in picture 1 to read its height, or click a mark to measure it exactly.';
+    if (this.scan) return 'Scanned. Point at it in picture 1 to read its height, or click a mark to measure it exactly. Export saves maps, an outline and a 3D model.';
     if (this.finding) return 'Grids matched. Looking for points to measure…';
-    return `Grids matched. The camera moved ${formatLength(distanceBetween(first.camera, second.camera), this.getUnit())}. `
-      + 'If the dashed block is not the same one in both pictures, press Click corners again. The grid is 0 mm. In picture 1, click a coloured point, or any corner or mark, to measure its height.';
+    return 'If the dashed block is not the same one in both pictures, press Change. The grid is 0 mm. In picture 1, click a coloured point, or any corner or mark, to measure its height.';
   }
 
   #unmatch() {
@@ -609,6 +618,7 @@ export class PairHeights {
   async #scan(where) {
     const run = {};
     this.scanRun = run;
+    $('loupe').hidden = true;
     this.mode = '';
     this.trace = [];
     this.notice = '';
@@ -633,22 +643,62 @@ export class PairHeights {
     return !problem;
   }
 
-  #showScan() {
-    const { scan } = this;
-    const unit = this.getUnit();
-    $('scan-results').hidden = !scan;
-    $('distance-open').disabled = !this.#ready;
-    $('distance-open').ariaPressed = String(this.mode === 'distance');
-    for (const mode of ['pick', 'trace']) {
-      $(`scan-${mode}`).disabled = !this.#ready || Boolean(this.scanRun);
-      $(`scan-${mode}`).ariaPressed = String(this.mode === mode);
+  /** Enable the tools that work now, and say why the others do not. */
+  #showTools() {
+    const [first, second] = this.views;
+    const reason = !this.active ? 'Only with two pictures.' : !this.#ready ? 'Take two pictures and match the grid first.'
+      : this.scanRun ? 'Wait for the scan to finish.' : '';
+    const tools = { 'height-open': '', 'distance-open': 'distance', 'scan-pick': 'pick', 'scan-trace': 'trace', 'scan-all': null };
+    for (const [id, mode] of Object.entries(tools)) {
+      $(id).disabled = Boolean(reason);
+      $(id).title = reason;
+      $(id).ariaPressed = String(!reason && this.mode === mode);
     }
-    if (!scan) return;
-    const [length, width] = scan.size.map((side) => formatLength(side, unit));
-    const filled = Math.round(100 * (1 - scan.share));
-    $('scan-summary').textContent = `Scanned object: ${length} long, ${width} wide. Heights from ${formatLength(scan.low, unit)} `
-      + `to ${formatLength(scan.high, unit)} above the grid. ${filled}% was filled in from its surroundings (paler). `
-      + `A 1-pixel mismatch is ${formatLength(scan.pixel, unit)}.`;
+    $('export-open').disabled = Boolean(reason) || !this.scan;
+    $('export-open').title = reason || (this.scan ? '' : 'Scan an object first.');
+
+    const folded = this.#ready && !this.setupOpen;
+    $('pair-setup').hidden = folded;
+    $('pair-ready').hidden = !folded;
+    if (!folded) return;
+    const unit = this.getUnit();
+    const { columns, rows, square } = this.matched;
+    $('pair-ready').firstElementChild.textContent = `Grid matched: ${columns} × ${rows} squares of ${this.#squareText(square)}. `
+      + `The camera moved ${formatLength(distanceBetween(first.camera, second.camera), unit)}.`;
+  }
+
+  #openExport() {
+    const { pixel } = this.scan;
+    const rough = pixel > 0.003;
+    $('export-smoothing').value = rough ? 'strong' : 'light';
+    $('export-note').textContent = rough
+      ? 'The camera moved little between these pictures, so small bumps in the scan are mostly noise. Strong smoothing hides them. '
+        + 'For finer detail, move the camera about a third of its distance to the grid.' : '';
+    $('export-error').textContent = '';
+    $('export').showModal();
+  }
+
+  async #export() {
+    const parts = [...$('export-form').querySelectorAll('input:checked')].map(({ name }) => name);
+    if (!parts.length) {
+      $('export-error').textContent = 'Choose at least one.';
+      return;
+    }
+    $('export-error').textContent = '';
+    $('export-save').disabled = true;
+    $('export-save').textContent = 'Working…';
+    try {
+      const bundle = await exportScan(this.views[0], this.scan, {
+        parts, smoothing: $('export-smoothing').value, measurements: this.#csv(),
+      });
+      const name = this.session.name.replace(/[^\p{L}\p{N} _-]+/gu, '-').trim() || 'scan';
+      download(bundle, 'application/zip', `${name}.zip`);
+      $('export').close();
+    } catch {
+      $('export-error').textContent = 'The export failed. Check that “da3d ui” is running; restart it if it was updated.';
+    }
+    $('export-save').disabled = false;
+    $('export-save').textContent = 'Download';
   }
 
   #downloadScan() {
@@ -761,6 +811,7 @@ export class PairHeights {
     if (error) return this.#message(error, true);
     this.views.forEach((view, index) => { view.clicks = onGrid(view.clicks, replies[index].camera, square); });
     this.#remember(square);
+    this.setupOpen = false;
     this.matched = { columns: null, rows: null, ...this.#counts(), square };
     this.#useCameras(replies);
   }
@@ -849,12 +900,12 @@ export class PairHeights {
 
   #draw() {
     $('pair-save').disabled = !this.views.every(Boolean);
-    const step = !this.views.every(Boolean) ? 0 : this.#ready ? 2 : 1;
+    const step = !this.views.every(Boolean) ? 0 : this.scan ? 3 : this.#ready ? 2 : 1;
     [...$('pair-steps').children].forEach((item, index) => {
       if (index === step) item.setAttribute('aria-current', 'step');
       else item.removeAttribute('aria-current');
     });
-    this.#showScan();
+    this.#showTools();
     this.#drawLegend();
     const top = this.#highest;
     $('pair-submit').disabled = !this.views.every((view) => view?.clicks.length === 4) || this.#ready;
@@ -956,43 +1007,20 @@ export class PairHeights {
     loupe.style.top = `${Math.max(0, event.clientY - 24 - loupe.height)}px`;
   }
 
-  #buildRows() {
+  /** One line of the results. Anything with an item can be named and compared with a hand measurement. */
+  #row({ id, what, item, result, value, error = '', details, buttons, onActual }) {
     const unit = this.getUnit();
-    $('pair-results').hidden = !this.points.length;
-    $('pair-rows-body').replaceChildren(...this.points.map((item) => {
-      const row = document.createElement('tr');
-      const name = document.createElement('input');
+    const row = document.createElement('tr');
+    const [name, actual, off] = ['input', 'input', 'span'].map((tag) => document.createElement(tag));
+    if (item) {
       name.value = item.name;
-      name.ariaLabel = `Name of height ${item.id}`;
+      name.ariaLabel = `Name of ${what}`;
       name.oninput = () => { item.name = name.value; this.#keep(); };
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.textContent = 'Delete';
-      remove.onclick = () => {
-        const sharing = this.points.filter((other) => other.from === item).length;
-        this.points = this.points.filter((other) => other !== item && other.from !== item);
-        const kept = (end) => this.points.includes(end);
-        this.distances = this.distances.filter(({ ends }) => ends.every(kept));
-        this.ends = this.ends.filter(kept);
-        this.refresh();
-        if (sharing) this.#message(`Deleted point ${item.id} and ${sharing} that used its height.`);
-      };
-      const [x, y, height] = item.point;
-      const actual = document.createElement('input');
-      actual.size = 8;
-      actual.ariaLabel = `Height ${item.id} measured by hand`;
+      actual.ariaLabel = `${what[0].toUpperCase()}${what.slice(1)} measured by hand`;
       actual.value = item.actual ? formatLength(item.actual, unit) : '';
-      const off = document.createElement('span');
-      const calibrate = document.createElement('button');
-      calibrate.type = 'button';
-      calibrate.textContent = 'Calibrate';
-      calibrate.title = `Correct this camera's focal length from the height measured by hand. Needs a measured point at least ${formatLength(MIN_KNOWN_HEIGHT, unit)} high.`;
-      calibrate.onclick = () => this.#calibrateFrom(item);
-      const buttons = document.createElement('span');
-      buttons.append(calibrate, ' ', remove);
       const compare = () => {
-        off.textContent = item.actual ? formatSigned(height - item.actual, unit) : '';
-        calibrate.disabled = Boolean(item.from) || !(item.actual >= MIN_KNOWN_HEIGHT);
+        off.textContent = item.actual ? formatSigned(value - item.actual, unit) : '';
+        onActual?.();
       };
       actual.oninput = () => {
         item.actual = parseLength(actual.value, unit);
@@ -1001,59 +1029,103 @@ export class PairHeights {
         this.#keep();
       };
       compare();
-      for (const content of [
-        item.id, name, formatSigned(height, unit), item.from ? `same as point ${item.from.id}` : `${item.scanned ? 'from scan, ' : ''}± ${formatLength(item.error, unit)}`, actual, off,
-        `${formatSigned(x, unit)}, ${formatSigned(y, unit)}`, buttons,
-      ]) row.insertCell().append(content);
-      return row;
-    }));
-    $('distance-table').hidden = !this.distances.length;
-    $('distance-rows').replaceChildren(...this.distances.map((item) => this.#distanceRow(item, unit)));
-  }
-
-  #distanceRow(item, unit) {
-    const row = document.createElement('tr');
-    const { length, flat, rise, error } = measureLine(this.views[0].camera, item.ends);
-    const between = item.ends.map(({ id }) => id).join(' to ');
-    const name = document.createElement('input');
-    name.value = item.name;
-    name.ariaLabel = `Name of distance ${between}`;
-    name.oninput = () => { item.name = name.value; this.#keep(); };
-    const actual = document.createElement('input');
-    actual.ariaLabel = `Distance ${between} measured by hand`;
-    actual.value = item.actual ? formatLength(item.actual, unit) : '';
-    const off = document.createElement('span');
-    const compare = () => { off.textContent = item.actual ? formatSigned(length - item.actual, unit) : ''; };
-    actual.oninput = () => {
-      item.actual = parseLength(actual.value, unit);
-      actual.setAttribute('aria-invalid', Boolean(actual.value.trim()) && !item.actual);
-      compare();
-      this.#keep();
-    };
-    compare();
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.textContent = 'Delete';
-    remove.onclick = () => {
-      this.distances = this.distances.filter((other) => other !== item);
-      this.refresh();
-    };
-    for (const content of [
-      between, name, formatLength(length, unit), `± ${formatLength(error, unit)}`, actual, off, formatLength(flat, unit),
-      formatLength(rise, unit), remove,
-    ]) row.insertCell().append(content);
+    }
+    const last = document.createElement('span');
+    last.append(...buttons.flatMap((button) => [button, ' ']));
+    for (const content of [id, item ? name : what, result, error, item ? actual : '', off, details, last]) row.insertCell().append(content);
+    row.cells[6].className = 'details';
     return row;
   }
 
-  #download() {
+  #button(text, onclick, title = '') {
+    const button = document.createElement('button');
+    Object.assign(button, { type: 'button', textContent: text, onclick, title });
+    return button;
+  }
+
+  #buildRows() {
     const unit = this.getUnit();
-    const round = (value) => Number(toUnit(value, unit).toFixed(3));
-    const csv = toCsv(
-      this.points.map(({ name, point: [x, y, height], error, actual, from }) => [
-        name, unit, round(height), round(error), round(x), round(y), actual ? round(actual) : '', from?.name ?? '',
-      ]),
-      ['name', 'unit', 'height', 'height_error', 'x', 'y', 'measured_by_hand', 'same_height_as'],
-    );
-    download(csv, 'text/csv', 'da3d-heights.csv');
+    const { scan } = this;
+    $('pair-results').hidden = !this.points.length && !scan;
+    $('scan-rows').replaceChildren(...(scan ? [this.#scanRow(scan, unit)] : []));
+    $('distance-rows').replaceChildren(...this.distances.map((item) => this.#distanceRow(item, unit)));
+    $('pair-rows-body').replaceChildren(...this.points.map((item) => this.#heightRow(item, unit)));
+  }
+
+  #scanRow(scan, unit) {
+    const result = document.createElement('span');
+    result.id = 'scan-summary';
+    const [length, width] = scan.size.map((side) => formatLength(side, unit));
+    result.textContent = `${length} long, ${width} wide`;
+    return this.#row({
+      id: '', what: 'Scan', result, error: `heights ± ${formatLength(scan.pixel, unit)}`,
+      details: `Heights ${formatLength(scan.low, unit)} to ${formatLength(scan.high, unit)}. `
+        + `${Math.round(100 * (1 - scan.share))}% filled in from its surroundings (paler).`,
+      buttons: [
+        this.#button('Points', () => this.#downloadScan(), 'Download X, Y and height of every pixel as CSV'),
+        this.#button('Remove', () => { this.#dropScan(); this.refresh(); }),
+      ],
+    });
+  }
+
+  #heightRow(item, unit) {
+    const [x, y, height] = item.point;
+    const calibrate = this.#button('Calibrate', () => this.#calibrateFrom(item),
+      `Correct this camera's focal length from the height measured by hand. Needs a measured point at least ${formatLength(MIN_KNOWN_HEIGHT, unit)} high.`);
+    const remove = this.#button('Delete', () => {
+      const sharing = this.points.filter((other) => other.from === item).length;
+      this.points = this.points.filter((other) => other !== item && other.from !== item);
+      const kept = (end) => this.points.includes(end);
+      this.distances = this.distances.filter(({ ends }) => ends.every(kept));
+      this.ends = this.ends.filter(kept);
+      this.refresh();
+      if (sharing) this.#message(`Deleted point ${item.id} and ${sharing} that used its height.`);
+    });
+    return this.#row({
+      id: item.id, what: `height ${item.id}`, item, result: formatSigned(height, unit), value: height,
+      error: item.from ? `same as point ${item.from.id}` : `${item.scanned ? 'from scan, ' : ''}± ${formatLength(item.error, unit)}`,
+      details: `At X ${formatSigned(x, unit)}, Y ${formatSigned(y, unit)} from corner 1`,
+      buttons: [calibrate, remove],
+      onActual: () => { calibrate.disabled = Boolean(item.from) || !(item.actual >= MIN_KNOWN_HEIGHT); },
+    });
+  }
+
+  #distanceRow(item, unit) {
+    const { length, flat, rise, error } = measureLine(this.views[0].camera, item.ends);
+    const between = item.ends.map(({ id }) => id).join(' to ');
+    return this.#row({
+      id: between, what: `distance ${between}`, item, result: formatLength(length, unit), value: length,
+      error: `± ${formatLength(error, unit)}`,
+      details: `${formatLength(flat, unit)} along the grid, ${formatLength(rise, unit)} in height`,
+      buttons: [this.#button('Delete', () => {
+        this.distances = this.distances.filter((other) => other !== item);
+        this.refresh();
+      })],
+    });
+  }
+
+  /** Every result in one table. */
+  #csv() {
+    const unit = this.getUnit();
+    const round = (value) => (value === undefined || value === null ? '' : Number(toUnit(value, unit).toFixed(3)));
+    const { scan } = this;
+    return toCsv([
+      ...(scan ? [
+        ['length', 'Scan', scan.size[0]], ['width', 'Scan', scan.size[1]],
+        ['lowest height', 'Scan', scan.low, scan.pixel], ['highest height', 'Scan', scan.high, scan.pixel],
+      ] : []),
+      ...this.distances.map(({ name, ends, actual }) => {
+        const { length, flat, rise, error } = measureLine(this.views[0].camera, ends);
+        return ['distance', name, length, error, actual, null, null, flat, rise];
+      }),
+      ...this.points.map(({ name, point: [x, y, height], error, actual, from }) => (
+        ['height', name, height, error, actual, x, y, null, null, from?.name ?? ''])),
+    ].map(([type, name, value, error, actual, x, y, flat, rise, from = '']) => [
+      type, name, unit, ...[value, error, actual || null, x, y, flat, rise].map(round), from,
+    ]), ['type', 'name', 'unit', 'value', 'one_pixel_error', 'measured_by_hand', 'x', 'y', 'along_grid', 'height_difference', 'same_height_as']);
+  }
+
+  #download() {
+    download(this.#csv(), 'text/csv', 'da3d-measurements.csv');
   }
 }

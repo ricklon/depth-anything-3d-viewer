@@ -30,12 +30,22 @@ export async function scanObject(views, where) {
   const sorted = heights.filter((height) => !Number.isNaN(height)).sort();
   const measured = bytes(reply.measured);
   return {
-    ...reply, heights, measured,
+    ...reply, encoded: reply.heights, heights, measured,
     // A few stray pixels should not set the range.
     low: sorted[Math.floor(sorted.length * 0.01)],
     high: sorted[Math.floor(sorted.length * 0.99)],
     share: measured.reduce((sum, value) => sum + value, 0) / sorted.length,
   };
+}
+
+/** A zip Blob of { parts, smoothing, measurements } for a scan. */
+export async function exportScan({ canvas, camera }, { corner, width, outline, encoded }, wanted) {
+  const response = await fetch('/api/export', {
+    method: 'POST',
+    body: JSON.stringify({ picture: base64(canvas, 0.95), camera, corner, width, outline, heights: encoded, ...wanted }),
+  });
+  if (!response.ok) throw new Error();
+  return response.blob();
 }
 
 /** { height, measured } at a pixel of the first picture, or null outside the object. */

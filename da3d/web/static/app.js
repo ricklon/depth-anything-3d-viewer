@@ -72,7 +72,10 @@ const pair = new PairHeights({
     });
     return true;
   },
-  onToggle: () => $('workspace').classList.toggle('pairing', pair.active),
+  onToggle() {
+    $('workspace').classList.toggle('pairing', pair.active);
+    applySettings();
+  },
 });
 
 // --- Messages ---------------------------------------------------------------
@@ -290,11 +293,9 @@ function applySettings() {
   $('camera-view').hidden = view() !== 'camera';
   $('depth-view').hidden = view() !== 'depth';
   $('overlay').toggleAttribute('hidden', !isFlat() || grid.active);
-  $('grid-open').hidden = $('surface-open').hidden = !isFlat() || !metric || grid.active;
-  $('pair-open').hidden = grid.active; // A saved session needs no camera or model.
+  showTools(metric);
   if (!isFlat() || !metric) measurements.chooseSurface(false);
   $('reset-view').hidden = isFlat();
-  $('measure').hidden = isFlat();
   $('measure-hint').hidden = !isFlat() || grid.active;
   $('measure-hint').textContent = metric
     ? 'Click for distance. Drag a box for size.'
@@ -305,6 +306,24 @@ function applySettings() {
     trim: $('trim').checked, focal: Number($('focal').value),
   });
   $('command').textContent = command();
+}
+
+/** Enable the tools that work in this mode, and say why the others do not. */
+function showTools(metric) {
+  const live = !pair.active;
+  const measuring = live && isFlat() && metric;
+  const enable = (id, reason) => {
+    $(id).disabled = Boolean(reason);
+    $(id).title = reason;
+  };
+  const finish = grid.active ? 'Finish calibrating first.' : '';
+  const switchMode = live ? finish : 'Only in Live view.';
+  enable('pair-open', finish); // A saved session needs no camera or model.
+  enable('measure', switchMode);
+  for (const id of ['surface-open', 'grid-open']) enable(id, switchMode || (measuring ? '' : 'Press Distance and size first.'));
+  $('pair-open').ariaPressed = String(!live);
+  $('pair-close').ariaPressed = String(live);
+  $('measure').ariaPressed = String(measuring);
 }
 
 // The slider runs from coarse to fine; --subsample runs the other way.
