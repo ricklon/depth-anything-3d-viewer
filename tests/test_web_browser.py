@@ -171,6 +171,37 @@ def test_camera_errors_explain_what_to_do(page, error, advice):
 # The fake metric model reports 1 m at the left edge of the frame and 3 m at the right.
 
 
+def test_a_lithophane_is_previewed_and_saved(page, tmp_path):
+    page.click("#lithophane-open")
+    expect(page.locator("#status")).to_contain_text("Start a source or open a 3D photo")
+    begin(page, "pattern")
+    page.click("#lithophane-open")
+    preview = page.locator("#lithophane-preview")
+    expect(preview).to_be_visible(timeout=15000)
+    before = preview.get_attribute("src")
+    page.select_option("#lithophane-relief", "5")
+    expect(preview).not_to_have_attribute("src", before)
+    page.fill("#lithophane-cyan", "13")  # The card has 12 steps.
+    page.click("#lithophane-save")
+    expect(page.locator("#lithophane")).to_be_visible()
+    page.fill("#lithophane-cyan", "7")
+    page.select_option("#lithophane-size", "small")
+    with page.expect_download() as saving:
+        page.click("#lithophane-save")
+    expect(page.locator("#lithophane")).to_be_hidden()
+    assert re.fullmatch(r"da3d-lithophane-[\dT-]+\.zip", saving.value.suggested_filename)
+    expect(page.locator("#status")).to_contain_text(saving.value.suggested_filename)
+    saving.value.save_as(tmp_path / "files.zip")
+    with zipfile.ZipFile(tmp_path / "files.zip") as files:
+        guide = files.read("Read me.txt").decode()
+    assert "72 x 54 mm" in guide and "cyan 7, magenta 10, yellow 10" in guide
+
+    page.reload()  # The choices are remembered.
+    expect(page.locator("#lithophane-cyan")).to_have_value("7")
+    expect(page.locator("#lithophane-size")).to_have_value("small")
+    expect(page.locator("#lithophane-last")).to_be_visible()
+
+
 def begin_measuring(page):
     begin(page, "pattern")
     page.click("#measure")

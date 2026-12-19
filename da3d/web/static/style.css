@@ -47,7 +47,7 @@ input[type=range], input[type=checkbox] { accent-color: var(--cr-go); }
 .segmented input:focus-visible + span { outline: 2px solid var(--cr-accent); outline-offset: 1px; }
 
 /* Messages. Orange is too light for text, so it marks errors beside it. */
-.error:not(:empty)::before, #calibrate-error:not(:empty)::before, #export-error:not(:empty)::before { content: "!"; display: inline-grid; place-items: center; width: 1.3em; height: 1.3em; margin-right: .5em; border-radius: 6px; background: var(--cr-bad); color: var(--cr-key-ink); font-weight: 700; }
+.error:not(:empty)::before, #calibrate-error:not(:empty)::before, #export-error:not(:empty)::before, #lithophane-error:not(:empty)::before { content: "!"; display: inline-grid; place-items: center; width: 1.3em; height: 1.3em; margin-right: .5em; border-radius: 6px; background: var(--cr-bad); color: var(--cr-key-ink); font-weight: 700; }
 #status { padding: 8px 14px; background: var(--cr-panel); border-bottom: var(--rule); }
 #status:empty { display: none; }
 
@@ -86,7 +86,8 @@ figcaption span { float: right; }
 #measure-hint, #surface-hint { position: absolute; left: 12px; top: 12px; padding: 6px 12px; border: var(--cr-edge); border-radius: var(--cr-radius-sm); background: var(--cr-panel); pointer-events: none; }
 #surface-hint { background: var(--cr-key); color: var(--cr-key-ink); }
 #empty { position: absolute; inset: 0; margin: auto; height: 1.4em; text-align: center; color: var(--on-dark); pointer-events: none; }
-.stage-actions { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 8px; }
+.stage-actions { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; pointer-events: none; }
+.stage-actions > * { pointer-events: auto; }
 #measurements { flex: none; max-height: 38%; overflow: auto; padding: 8px 14px; background: var(--cr-panel); border-top: var(--cr-edge); }
 .measurements-head { display: flex; gap: 8px; align-items: center; }
 .measurements-head h2 { margin-right: auto; }
@@ -108,10 +109,16 @@ td input { width: 130px; }
 /* Dialogs */
 dialog { width: min(440px, 92vw); color: var(--cr-ink); background: var(--cr-panel); border: var(--cr-edge); border-radius: var(--cr-radius); padding: 22px; }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
-#calibrate-form, #export-form { display: grid; gap: 12px; }
-#calibrate-form p:not([role=alert]), #export-form p:not([role=alert]) { color: var(--cr-mute); }
+#calibrate-form, #export-form, #lithophane-form { display: grid; gap: 12px; }
+#calibrate-form p:not([role=alert]), #export-form p:not([role=alert]), #lithophane-form p:not([role=alert]) { color: var(--cr-mute); }
 #calibrate-form label { display: grid; gap: 4px; }
-#calibrate-error:empty, #export-error:empty, #export-note:empty { display: none; }
+#lithophane-form label { display: grid; grid-template-columns: 1fr minmax(0, auto); gap: 4px 10px; align-items: center; }
+#lithophane-form fieldset { display: grid; gap: 8px; padding: 10px 12px; border: var(--rule); border-radius: var(--cr-radius-sm); }
+#lithophane-form fieldset div { display: flex; gap: 12px; }
+#lithophane-form fieldset label { flex: 1; grid-template-columns: 1fr; }
+#lithophane-form input { width: 100%; min-width: 0; }
+#lithophane-preview { width: 100%; background: var(--dark); border-radius: var(--cr-radius-sm); }
+#calibrate-error:empty, #export-error:empty, #export-note:empty, #lithophane-error:empty { display: none; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .dialog-actions #calibrate-reset { margin-right: auto; }
 

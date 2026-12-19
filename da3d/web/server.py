@@ -31,6 +31,7 @@ from starlette.requests import HTTPConnection
 
 from da3d.web.export import PARTS, SMOOTHING, export_scan
 from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
+from da3d.web.lithophane import MOST_STEPS, NOZZLES, RELIEFS, SIZES, Lithophane, make_files, preview_jpeg
 from da3d.web.live import follow
 from da3d.web.locate import locate_block
 from da3d.web.match import Abandoned, View, find_spots, is_abandoned
@@ -174,6 +175,24 @@ def _parse_export(body: bytes) -> dict:
     }
 
 
+def _parse_lithophane(body: bytes) -> dict:
+    """A picture, its depth and the choices for a lithophane."""
+    data = json.loads(body)
+    picture = _decode_frame(base64.b64decode(data["picture"]))
+    near = np.frombuffer(base64.b64decode(data["near"]), "<u2").reshape(-1, int(data["width"]))
+    if not 16 <= min(near.shape) <= max(near.shape) <= MAX_FRAME_SIDE:
+        raise ValueError("Not a depth map")
+    size, nozzle, relief, steps = data["size"], data["nozzle"], data["relief"], data["steps"]
+    if size not in SIZES or nozzle not in NOZZLES or relief not in RELIEFS:
+        raise ValueError("Unknown choice")
+    if len(steps) != 3 or not all(type(step) is int and 1 <= step <= MOST_STEPS for step in steps):
+        raise ValueError("Unknown number of layers")
+    return {
+        "picture": picture, "near": near.astype(np.float32) / 65535,
+        "size": size, "nozzle": nozzle, "relief": relief, "steps": steps,
+    }
+
+
 async def _read_body(request: Request, limit: int) -> bytes:
     body = bytearray()
     async for chunk in request.stream():
@@ -293,6 +312,7 @@ def create_app(
     service = DepthService(load_estimator)
     active: WebSocket | None = None
     scanning = asyncio.Lock()
+    made: bytes | None = None  # The last lithophane, kept until the app stops.
 
     app.add_middleware(HeadersAndLog, log=log)
 
@@ -310,7 +330,7 @@ def create_app(
 
     @app.get("/api/info")
     def get_info() -> dict:
-        return info
+        return info | {"lithophane": made is not None}
 
     @app.post("/api/grid")
     async def post_grid(
@@ -457,6 +477,33 @@ def create_app(
         except (ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
             raise HTTPException(400, "Malformed export request") from error
         return Response(bundle, media_type="application/zip")
+
+    @app.post("/api/lithophane")
+    async def post_lithophane(request: Request, preview: bool = False) -> Response:
+        """Files to print a 3D photo as a lithophane, or a picture of how it should look."""
+        nonlocal made
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 2 * MAX_MESSAGE_BYTES)
+        try:
+            wanted = _parse_lithophane(body)
+            async with scanning:
+                if preview:
+                    picture = await run_in_threadpool(lambda: preview_jpeg(Lithophane(**wanted)))
+                    return Response(picture, media_type="image/jpeg")
+                made = await run_in_threadpool(lambda: make_files(**wanted))
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
+            raise HTTPException(400, "Malformed lithophane request") from error
+        return Response(made, media_type="application/zip")
+
+    @app.get("/api/lithophane")
+    def get_lithophane() -> Response:
+        """The last files made, so that a phone can make them and the computer can print them."""
+        if made is None:
+            return Response(status_code=204)
+        return Response(made, media_type="application/zip", headers={
+            "Content-Disposition": 'attachment; filename="da3d-lithophane.zip"',
+        })
 
     @app.websocket("/ws")
     async def depth_socket(websocket: WebSocket) -> None:

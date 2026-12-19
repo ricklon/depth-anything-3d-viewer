@@ -348,6 +348,37 @@ Distance is measured straight out from the camera, not along a slant to the edge
 A box's size assumes the object faces the camera, and its distance comes from the middle of the box.
 Without metric depth, readings only compare near and far within one frame.
 
+## Print a lithophane
+
+Any 3D view can be printed as a lithophane in two pieces: a **white panel** with a raised picture, and
+a thin **colour sheet** that goes behind it. In daylight you see the relief. With a light behind both,
+you see the photo in colour. The panel also works alone, in black and white.
+
+You need a printer that can use four filaments in one print: cyan, magenta, yellow and white, made for
+light to pass through. Sets sold as "CMYK" for lithophanes have white as the fourth. The files are
+centred for a 270 × 270 mm bed, such as a Snapmaker U1.
+
+1. Take or open a 3D photo and press **Lithophane**. Choose the size, then **Download**. On a phone, then
+   open the page on your computer and press **Get the last lithophane**: the app keeps it until it stops.
+2. Unpack the zip. In Orca, choose your printer, the 0.08 mm process and the filaments in this order: cyan,
+   magenta, yellow, white.
+3. Use **File > Open Project** for each `.3mf` file. Open it as a project, not as geometry only, because the
+   pieces carry their own layer height, 100% infill and brim. Do not scale them or lay the panel down.
+4. The first time, print **3 Test card** and hold it in front of the light. For each colour, find the first
+   step that is strong enough, enter the three numbers under **Layers for full colour**, and download again.
+5. Stack them: light, colour sheet with its colours facing you, panel with its raised side facing you.
+
+| Choice | Effect |
+|---|---|
+| Size | 144 × 108 mm, or 72 × 54 mm for a test. Tall photos are printed upright. The edges of other shapes are cut off |
+| Nozzle | 0.4 mm is enough. 0.2 mm gives finer detail but takes more than twice as long |
+| Raised by | More relief moves the panel's back away from the colours, which makes them softer |
+
+Orca's estimates for a Snapmaker U1 and a 144 × 108 mm photo: the panel 2 h 40 min and the sheet 1 h 18 min
+with a 0.4 mm nozzle, or 6 h 53 min and 3 h with a 0.2 mm nozzle. The test card takes 42 min.
+
+The preview is an estimate. It uses Polymaker's published colours and a guess at how strong each layer is.
+
 ## Privacy
 
 The server only accepts connections from this computer and rejects requests from other websites.
@@ -355,7 +386,8 @@ Live frames go from your browser to the model and are not saved. **Save snapshot
 **Save to file** download pictures through your browser. Two-picture sessions, including their
 pictures, stay in this browser's storage until you press **Delete session** or clear the site's data.
 To recognise your mat, the last matched picture 1 is kept there too. Single-picture measurements stay
-in the browser tab until you close it. The page loads nothing from the internet.
+in the browser tab until you close it. The app keeps the last lithophane in memory until it stops, and any device
+that can open the page can fetch it. The page loads nothing from the internet.
 
 ## Limits
 

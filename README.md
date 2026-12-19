@@ -20,6 +20,7 @@ Transform depth maps into stunning 3D visualizations with full camera control, r
 - 🎯 **Depth Range Control** - Automatically reduce extreme values for better visualization
 - 🧹 **Statistical Outlier Removal** - Clean noisy depth maps for smoother meshes
 - 📸 **High-Quality Capture** - Press X to capture frames with Depth-Anything-3 (DA3)
+- 💡 **Lithophanes** - Print a 3D photo as a relief that lights up in colour ([guide](docs/guides/browser_ui.md#print-a-lithophane))
 - 🎚️ **GUI Controls** - Real-time parameter adjustment (experimental)
 
 ## Quick Start

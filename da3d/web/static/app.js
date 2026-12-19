@@ -1,5 +1,6 @@
 import { drawDepth } from './colormap.js';
 import { GridCalibration } from './grid.js';
+import { LithophaneDialog } from './lithophane.js';
 import { Measurements } from './measurements.js';
 import { PairHeights } from './pair.js';
 import { PhoneLayout } from './phone.js';
@@ -405,6 +406,27 @@ async function savePhoto() {
   showStatus(`Saved ${name} in your downloads. Open it here again, or in another 3D app.`);
 }
 
+const lithophane = new LithophaneDialog({
+  save: (files) => saveFile(files, 'lithophane', 'zip'),
+  onSaved: (name) => showStatus(phone.active
+    ? `Saved ${name}. To print it, open this page on your computer and press Get the last lithophane.`
+    : `Saved ${name} in your downloads. Unpack it and start with Read me.`),
+});
+
+function makeLithophane() {
+  if (!latest) return showStatus('Start a source or open a 3D photo before making a lithophane.', true);
+  lithophane.open(photo ?? $('camera-preview'), latest);
+}
+
+/** Offer files that were made on a phone, as Orca runs on a computer. */
+async function findLithophane() {
+  if (phone.active || document.hidden) return;
+  try {
+    const { lithophane: isReady } = await (await fetch('/api/info')).json();
+    $('lithophane-last').hidden = !isReady;
+  } catch { /* The page already says when the app is not running. */ }
+}
+
 async function openPhoto(file) {
   let saved;
   try {
@@ -550,7 +572,7 @@ function applySettings() {
   if (!isFlat() || !metric) measurements.chooseSurface(false);
   $('reset-view').hidden = isFlat() || finding;
   $('snapshot').hidden = finding;
-  for (const id of ['photo-save', 'photo-open']) $(id).hidden = isFlat() || finding;
+  for (const id of ['photo-save', 'photo-open', 'lithophane-open']) $(id).hidden = isFlat() || finding;
   $('measure-hint').hidden = !isFlat() || grid.active || finding;
   $('measure-hint').textContent = metric
     ? 'Click for distance. Drag a box for size.'
@@ -634,6 +656,8 @@ $('stop').onclick = stop;
 $('reset-view').onclick = () => scene?.resetView();
 $('snapshot').onclick = snapshot;
 $('photo-save').onclick = savePhoto;
+$('lithophane-open').onclick = makeLithophane;
+addEventListener('visibilitychange', findLithophane);
 $('photo-open').onclick = () => $('photo-file').click();
 $('photo-file').addEventListener('change', () => {
   const [saved] = $('photo-file').files;
@@ -724,6 +748,7 @@ try {
   showStatus('This page cannot reach the computer that does the measuring. Check that “da3d ui” is running there and, on a phone, that Tailscale is connected. Then reload.', true);
 }
 $('metric').disabled = !info.metric;
+$('lithophane-last').hidden = phone.active || !info.lithophane;
 if (!info.metric) $('metric').parentElement.title = 'The metric model is not downloaded. See MODELS.md.';
 if (!info.relative) showStatus('The depth model is not downloaded. Run: uv run da3d bootstrap', true);
 applySettings();

@@ -6,6 +6,7 @@ import re
 import shutil
 import threading
 import time
+import zipfile
 
 import cv2
 import numpy as np
@@ -585,6 +586,35 @@ def test_a_3d_photo_is_saved_and_opened_again(phone, tmp_path):
     phone.locator("#bar-main").tap()  # The camera has its own focal length.
     expect(phone.locator("#bar-main")).to_have_text("Take 3D photo", timeout=15000)
     expect(phone.locator("#focal")).to_have_value(own_focal)
+
+
+def test_a_lithophane_is_made_on_the_phone_for_the_computer(phone, browser, url, tmp_path):  # noqa: F811
+    take_photo(phone)
+    # All the keys over the picture can be reached.
+    for key in ("#reset-view", "#snapshot", "#lithophane-open"):
+        box = phone.locator(key).bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= PHONE["viewport"]["width"]
+    phone.locator("#lithophane-open").tap()
+    expect(phone.locator("#lithophane-preview")).to_be_visible(timeout=15000)
+    phone.locator("#lithophane-size").select_option("small")
+    with phone.expect_download() as saving:
+        phone.locator("#lithophane-save").tap()
+    expect(phone.locator("#lithophane")).to_be_hidden()
+    expect(phone.locator("#status")).to_contain_text("open this page on your computer")
+    expect(phone.locator("#lithophane-last")).to_be_hidden()
+    saving.value.save_as(tmp_path / "phone.zip")
+
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    computer = context.new_page()
+    computer.goto(url)
+    with computer.expect_download() as fetching:
+        computer.locator("#lithophane-last").click()
+    assert fetching.value.suggested_filename == "da3d-lithophane.zip"
+    fetching.value.save_as(tmp_path / "computer.zip")
+    context.close()
+    assert (tmp_path / "phone.zip").read_bytes() == (tmp_path / "computer.zip").read_bytes()
+    with zipfile.ZipFile(tmp_path / "phone.zip") as files:
+        assert "1 White panel.3mf" in files.namelist()
 
 
 def test_other_files_are_not_3d_photos(phone, tmp_path):
