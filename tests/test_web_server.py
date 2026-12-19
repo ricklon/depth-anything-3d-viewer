@@ -1,3 +1,5 @@
+import base64
+
 import cv2
 import numpy as np
 import pytest
@@ -193,3 +195,16 @@ def test_grid_endpoint_rejects_other_sites_and_bad_requests(client):
     assert grid_request(client, picture, corners[:3]).status_code == 400
     assert grid_request(client, b"not a picture", corners).status_code == 400
     assert grid_request(client, b"x" * (4 * 1024 * 1024 + 1), corners).status_code == 413
+
+
+@pytest.mark.parametrize("tilt", [2, 40])
+def test_squares_are_counted_for_the_user_to_check(client, tilt):
+    picture, corners = grid_picture(tilt=tilt)
+    body = {
+        "picture": base64.b64encode(cv2.imencode(".png", picture)[1]).decode(),
+        "corners": corners.tolist(), "focal": 470,
+    }
+    assert client.post("/api/count", json=body).json() == {"count": [5, 3]}
+    assert client.post("/api/count", json=body, headers={"origin": "http://evil.example"}).status_code == 403
+    for bad in ({"corners": [[0, 0]]}, {"focal": 1}, {"picture": "x"}):
+        assert client.post("/api/count", json={**body, **bad}).status_code == 400

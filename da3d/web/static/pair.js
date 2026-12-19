@@ -1,13 +1,15 @@
 // Measure heights above a grid from two pictures, without using the depth model.
+import { aim, hideLoupe, isFinger, showLoupe } from './aim.js';
 import { readExample, writeExample } from './example.js';
+import { nextStep } from './guide.js';
 import { toCsv } from './measure.js';
 import { base64, exportScan, heightHue, paintScan, readScan, scanObject } from './scan.js';
+import { signalCapture } from './signal.js';
 import { listSessions, readSession, removeSession, writeSession } from './sessions.js';
 import { distanceBetween, guideLine, measureLine, pointAtHeight, project, triangulate } from './triangulate.js';
 import { formatLength, formatSigned, parseLength, toUnit } from './units.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
-const ZOOM = 5;
 const MAX_MISMATCH = 4; // Pixels; clicks that disagree by more are probably different points.
 const MIN_KNOWN_HEIGHT = 0.02; // Metres; a click error on anything lower would spoil the focal length.
 const MAX_FOCAL_CHANGE = 1.25;
@@ -17,6 +19,9 @@ const SAVE_DELAY = 300; // Milliseconds, so that typing does not save every lett
 const MAX_TRACKED = 40; // The server follows no more points than this.
 const STEADY = 0.005; // Metres between live pictures; a faster camera blurs and bends them.
 const GOOD_MOVE = 1 / 3; // Of the camera's height: enough for good heights, and the grid stays in view.
+const TOO_FAR = 2; // Times that; objects look too different from there.
+const SETUP_TILT = 20; // Degrees; with less, real photos gave focal lengths up to 11% wrong.
+const STEADY_READINGS = 2; // In a row, before a picture is kept automatically.
 const $ = (id) => document.getElementById(id);
 
 function shape(tag, attributes, text = '') {
@@ -64,6 +69,10 @@ function aroundBlock(clicks) {
   return [...sorted.slice(start), ...sorted.slice(0, start)];
 }
 
+/** Phones have no mouse or Esc key. */
+const forFingers = (text) => text.replaceAll(' Esc cancels.', '').replace(/\b(c)lick(?=s|ed|ing|\b)/gi, (_, c) => (c === 'C' ? 'Touch' : 'touch'))
+  .replaceAll('touchs', 'touches');
+
 function download(content, type, name) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type }));
@@ -76,10 +85,14 @@ export class PairHeights {
   /**
    * takePicture() returns { canvas, source, focal }, or throws an Error that says why not;
    * its starting property is true if that will change by itself.
-   * saveFocal(source, focal, canvas) updates that camera's calibration, and returns whether it had one.
+   * its known property is false if the focal length is only a guess.
+   * saveFocal(source, focal, canvas, isNew) updates that camera's calibration, and returns whether it could:
+   * a camera without one needs isNew.
+   * isPhone() says which layout is used, isRunning() whether the camera is on, isKnown() whether it is set up.
+   * onChange() is called when the guide may have changed.
    */
-  constructor({ takePicture, saveFocal, getUnit, onToggle }) {
-    Object.assign(this, { takePicture, saveFocal, getUnit, onToggle });
+  constructor({ takePicture, saveFocal, getUnit, onToggle, isPhone, isRunning, isKnown, onChange }) {
+    Object.assign(this, { takePicture, saveFocal, getUnit, onToggle, isPhone, isRunning, isKnown, onChange });
     this.views = [null, null];
     this.points = [];
     this.pending = null; // A point clicked in the first picture only.
@@ -103,14 +116,21 @@ export class PairHeights {
     this.restoring = null; // Set while a session is opening: a half-opened one must not be saved.
     this.live = null; // While the live camera is picture 2: { good, moved, hint }. good means it shows the second view.
     this.kept = ''; // The session that was left as it was when new work started.
+    this.setup = false; // Whether picture 1 is only for working out the focal length.
+    this.setupAgain = false; // Whether to do that for a camera that is already set up.
+    this.matching = false;
+    this.captured = false; // Whether picture 2 was kept automatically.
+    this.last = null; // The newest point.
+    this.shown = 0; // Which picture a phone shows.
+    this.shownFor = 0; // The one that suits the current step.
     this.sides = [0, 1].map((index) => {
       const root = document.querySelectorAll('.pair-view')[index];
       const side = {
-        canvas: root.querySelector('canvas'), overlay: root.querySelector('svg'), take: root.querySelector('button'),
+        root, canvas: root.querySelector('canvas'), overlay: root.querySelector('svg'), take: root.querySelector('button'),
       };
-      side.overlay.addEventListener('pointerdown', (event) => { if (event.button === 0) this.#click(index, event); });
-      side.overlay.addEventListener('pointermove', (event) => this.#magnify(index, event));
-      side.overlay.addEventListener('pointerleave', () => { $('loupe').hidden = true; });
+      aim(side.overlay, {
+        place: (event) => this.#click(index, event), move: (event) => this.#magnify(index, event), leave: hideLoupe,
+      });
       return side;
     });
     $('pair-form').addEventListener('submit', (event) => { event.preventDefault(); this.#match(); });
@@ -127,6 +147,7 @@ export class PairHeights {
     for (const mode of ['pick', 'trace']) $(`scan-${mode}`).onclick = () => this.#setMode(this.mode === mode ? '' : mode);
     $('distance-open').onclick = () => this.#setMode(this.mode === 'distance' ? '' : 'distance');
     $('height-open').onclick = () => this.#setMode('');
+    $('hand-open').onclick = () => this.#setMode(this.mode === 'hand' ? '' : 'hand');
     $('scan-all').onclick = () => {
       this.#hold();
       const { width, height } = this.sides[0].canvas;
@@ -137,7 +158,14 @@ export class PairHeights {
     $('export-cancel').onclick = () => $('export').close();
     $('export-form').onsubmit = (event) => { event.preventDefault(); this.#export(); };
     $('pair-save').onclick = () => this.#saveFile();
-    $('session-new').onclick = () => { this.#hold(); this.#flush(); this.#startNew(); };
+    for (const id of ['session-new', 'results-next']) $(id).onclick = () => { this.#hold(); this.#flush(); this.#startNew(); };
+    $('auto-keep').onchange = () => localStorage.setItem('autoKeep', $('auto-keep').checked);
+    $('camera-setup').onclick = () => {
+      this.#hold();
+      this.#flush();
+      this.setupAgain = true;
+      this.#startNew();
+    };
     $('session-delete').onclick = () => this.#deleteSession();
     $('session-list').onchange = () => this.#openSession($('session-list').value);
     $('session-name').oninput = () => { this.session.name = $('session-name').value; this.#keep(); };
@@ -150,14 +178,8 @@ export class PairHeights {
       if (file) this.#openFile(file);
     };
     addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && (this.pending || this.mode)) {
-        this.pending = null;
-        this.#setMode('');
-      }
-      if (event.key === 'Backspace' && this.trace.length && event.target.tagName !== 'INPUT') {
-        this.trace.pop();
-        this.refresh();
-      }
+      if (event.key === 'Escape' && (this.pending || this.mode)) this.#setMode('');
+      if (event.key === 'Backspace' && this.trace.length && event.target.tagName !== 'INPUT') this.#undo();
     });
     this.#showTools();
   }
@@ -166,8 +188,48 @@ export class PairHeights {
     return !$('pair').hidden;
   }
 
+  /** What a phone shows now. */
+  get guide() {
+    const [first, second] = this.views;
+    const { live, mode, notice, last } = this;
+    const unit = this.getUnit();
+    return nextStep({
+      first: Boolean(first), second: Boolean(second), live: Boolean(live), ready: this.#ready, gridDone: this.#gridDone,
+      marked: this.views.map((view) => view?.clicks.length ?? 0), setup: this.setup, locating: this.locating > 0, matching: this.matching,
+      running: this.isRunning(), known: this.isKnown() && !this.setupAgain,
+      pending: !this.pending ? '' : this.pending === this.plain ? 'plain' : 'hand', scanning: Boolean(this.scanRun),
+      mode, traced: this.trace.length, ends: this.ends.length, finding: this.finding, captured: this.captured,
+      scan: this.scan ? `${this.#size(this.scan)}, up to ${formatLength(this.scan.high, unit)} high` : '',
+      shown: this.shown, results: this.points.length + this.distances.length + Number(Boolean(this.scan)),
+      notice: notice || (this.points.includes(last) && !this.finding
+        ? `${last.name}: ${formatSigned(last.point[2], unit)}, ± ${formatLength(last.error, unit)}.` : ''),
+    });
+  }
+
+  /** Do what a key of the guide says. */
+  act(name) {
+    const acts = {
+      take: () => this.#take(0), again: () => this.#startAgain(), undo: () => this.#undo(), match: () => this.#match(),
+      keep: () => this.#hold(), slide: () => this.#goLive(), other: () => this.show(1), cancel: () => this.#setMode(''),
+      finish: () => this.#scan({ outline: this.trace }), scan: () => this.#setMode('pick'), export: () => this.#openExport(),
+    };
+    acts[name]();
+  }
+
+  hasPicture(index) {
+    return Boolean(this.views[index] || (index && this.live));
+  }
+
+  /** Choose the picture that a phone shows. */
+  show(index) {
+    this.shown = index;
+    this.refresh();
+  }
+
   open() {
     $('pair').hidden = false;
+    // With a phone in your hand you cannot press a key without moving it.
+    $('auto-keep').checked = (localStorage.getItem('autoKeep') ?? String(this.isPhone())) === 'true';
     if (!$('pair-square').value) $('pair-square').value = this.getUnit() === 'in' ? '1 in' : '25.4 mm';
     this.onToggle();
     this.refresh();
@@ -178,15 +240,17 @@ export class PairHeights {
     this.#hold();
     this.#flush();
     $('pair').hidden = true;
-    $('loupe').hidden = true;
+    hideLoupe();
     this.#showTools();
     this.onToggle();
   }
 
   refresh() {
     if (!this.active) return;
-    this.#message((this.kept ? `Your earlier heights are saved as “${this.kept}”. ` : '') + this.#instruction());
-    this.#draw();
+    if (this.isPhone()) this.#viewfinder();
+    this.#draw(); // Also chooses the picture that the instruction is about.
+    this.#message(this.isPhone() ? this.guide.text
+      : (this.kept ? `Your earlier heights are saved as “${this.kept}”. ` : '') + this.#instruction());
     this.#buildRows();
     this.#keep();
   }
@@ -202,11 +266,11 @@ export class PairHeights {
 
   /** Whether the corners of every picture that needs them are marked. */
   get #cornersDone() {
-    return (this.live ? this.views.slice(0, 1) : this.views).every((view) => view?.clicks.length === 4);
+    return (this.live || this.setup ? this.views.slice(0, 1) : this.views).every((view) => view?.clicks.length === 4);
   }
 
   #message(text, isError = false) {
-    $('pair-message').textContent = text;
+    $('pair-message').textContent = this.isPhone() ? forFingers(text) : text;
     $('pair-message').classList.toggle('error', isError);
   }
 
@@ -236,6 +300,7 @@ export class PairHeights {
         : 'In picture 1, click one end of the distance: a point you measured, or any corner or mark. Esc cancels.';
     }
     if (this.mode === 'pick') return 'In picture 1, click the middle of the object. If it touches something else, use Trace object. Esc cancels.';
+    if (this.mode === 'hand') return 'In picture 1, click any spot. Then click the same one in picture 2. Esc cancels.';
     if (this.mode === 'trace') {
       return this.trace.length < 3 ? 'In picture 1, click around the edge of the object. Esc cancels.'
         : 'Keep going around the edge. Click the first point, or double-click, to finish. Backspace removes the last point.';
@@ -258,10 +323,11 @@ export class PairHeights {
     this.distances = [];
     this.spots = [];
     this.finding = false;
+    this.matching = false;
     this.notice = '';
     this.#dropScan();
     for (const view of this.views) if (view) view.camera = null;
-    if (this.live) Object.assign(this, { views: [this.views[0], null], live: { good: false, moved: 0, hint: '' } });
+    if (this.live) Object.assign(this, { views: [this.views[0], null], live: { ...this.live, good: false, moved: 0, hint: '', steady: 0 } });
     this.refresh();
   }
 
@@ -275,10 +341,96 @@ export class PairHeights {
     if (index === 1) this.live = null;
     // With heights already measured, a new picture 1 begins a new pair.
     if (this.#branch(newSession()) && index === 0) this.#clear(1);
+    if (index === 0) this.setup = !picture.known || this.setupAgain;
+    this.captured = false;
     this.#show(index, { ...picture, clicks: [], camera: null });
     this.byHand = false;
     this.#unmatch();
+    // A phone goes straight on to picture 2 once the grid is found.
+    if (this.isPhone() && index === 0 && !this.setup) {
+      this.#clear(1);
+      this.#goLive();
+    }
     this.#locate();
+  }
+
+  /** Forget the pictures, but not the session. */
+  #startAgain() {
+    this.live = null;
+    this.#clear(0);
+    this.#clear(1);
+    this.setup = false;
+    this.byHand = false;
+    this.#unmatch();
+  }
+
+  /** Take back the last corner or traced point. */
+  #undo() {
+    if (this.trace.length) this.trace.pop();
+    else {
+      const view = this.views.findLast((other) => other?.clicks.length && !other.camera);
+      if (!view) return;
+      view.clicks = (view.placed ?? []).slice(0, view.clicks.length - 1);
+      this.byHand = true; // Or the grid would be looked for again.
+      return this.#unmatch();
+    }
+    this.refresh();
+  }
+
+  /** Before picture 1, a phone shows what the camera sees. */
+  async #viewfinder() {
+    if (this.looking) return;
+    this.looking = true;
+    while (this.active && this.isPhone() && !this.views[0]) {
+      if (!this.isRunning()) {
+        this.#clear(0);
+        break;
+      }
+      try {
+        this.#paint(0, this.takePicture().canvas);
+      } catch { /* The camera is still starting. */ }
+      await wait(60);
+    }
+    this.looking = false;
+  }
+
+  /** Count the squares inside corners that were marked by hand, for the user to check. */
+  async #count(view) {
+    for (const name of ['columns', 'rows']) $(`pair-${name}`).value = '';
+    try {
+      const response = await fetch('/api/count', {
+        method: 'POST', body: JSON.stringify({ picture: base64(view.canvas, 0.95), corners: view.clicks, focal: view.focal }),
+      });
+      const { count } = response.ok ? await response.json() : {};
+      // Not if they were typed or the corners changed meanwhile.
+      if (!count || view.clicks.length < 4 || view.camera || $('pair-columns').value || $('pair-rows').value) return;
+      [$('pair-columns').value, $('pair-rows').value] = count;
+    } catch { /* They can be typed. */ }
+  }
+
+  /** Work out a new camera's focal length from one tilted picture of the grid. */
+  async #finishSetup(square) {
+    const [view] = this.views;
+    const run = {};
+    this.run = run;
+    this.matching = true;
+    this.refresh();
+    const reply = await this.#askGrid(view, { square, focal: view.focal });
+    if (this.run !== run) return;
+    this.matching = false;
+    this.refresh();
+    if (reply.error) return this.#message(reply.error, true);
+    if (!reply.focalMeasured || reply.tilt < SETUP_TILT) {
+      this.#startAgain();
+      return this.#message('That picture was too straight-on to set up the camera. Tilt the phone more, about halfway to lying flat, and take it again.', true);
+    }
+    view.clicks = onGrid(view.clicks, reply.camera, square);
+    this.#remember(square); // So that the grid is found by itself from now on.
+    this.setupAgain = false;
+    this.saveFocal(view.source, reply.focal, view.canvas, true);
+    this.#startAgain();
+    this.notice = '';
+    this.#message('This camera is set up. Now put the objects on the mat, with bare squares around them.');
   }
 
   /** Fill in corners by recognising the grid, then match. Leaves them to the user if it cannot. */
@@ -382,7 +534,9 @@ export class PairHeights {
     if (this.outline || !this.session.live) this.#branch();
     this.session.live = true;
     const { points, distances, views: [first, second] } = this;
-    const live = { good: false, moved: 0, hint: '' };
+    // Someone who carries on from a kept picture decides when to keep the next one.
+    const live = { good: false, moved: 0, hint: '', auto: !this.#ready, steady: 0 };
+    this.captured = false;
     const cameras = this.#ready ? [first.camera, second.camera] : null;
     this.live = live;
     this.#unmatch();
@@ -468,11 +622,12 @@ export class PairHeights {
     else {
       live.moved = distanceBetween(first.camera, grid.camera) / (first.camera.position[2] * GOOD_MOVE);
       const far = formatLength(distanceBetween(first.camera, grid.camera), this.getUnit());
-      const aim = formatLength(first.camera.position[2] * GOOD_MOVE, this.getUnit());
+      const goal = formatLength(first.camera.position[2] * GOOD_MOVE, this.getUnit());
       const steady = was && Math.hypot(...was.map((value, axis) => value - live.position[axis])) < STEADY;
       live.good = Boolean(steady && spots);
-      live.hint = `${far} of ${aim}. ${!spots ? 'Slide further.' : steady ? 'Measuring.' : 'Hold still.'}`;
+      live.hint = `${far} of ${goal}. ${!spots ? 'Slide further.' : live.moved > TOO_FAR ? 'Come back a little.' : steady ? 'Measuring.' : 'Hold still.'}`;
     }
+    live.steady = live.good && live.moved >= 1 && live.moved <= TOO_FAR ? live.steady + 1 : 0;
     if (!live.good) return this.#draw();
 
     const began = !this.#ready;
@@ -488,6 +643,11 @@ export class PairHeights {
     for (const item of this.points) {
       if (item.from) Object.assign(item, this.#level(item.pixels[0], item.from));
       else this.#settle(item);
+    }
+    if (live.auto && live.steady >= STEADY_READINGS && $('auto-keep').checked) {
+      signalCapture();
+      this.captured = true;
+      return this.#hold();
     }
     if (began) return this.refresh();
     this.#draw();
@@ -583,10 +743,7 @@ export class PairHeights {
 
   #startNew() {
     this.#useSession(newSession());
-    this.#clear(0);
-    this.#clear(1);
-    this.byHand = false;
-    this.#unmatch();
+    this.#startAgain();
   }
 
   async #deleteSession() {
@@ -712,8 +869,14 @@ export class PairHeights {
     const view = this.views[index];
     if (!this.#ready) {
       if (view.camera) return this.#message('Slide the camera sideways first, then hold it still.', true);
-      if (view.clicks.length < 4) view.clicks.push(at);
-      if (view.clicks.length === 4) view.clicks = aroundBlock(view.clicks);
+      if (view.clicks.length < 4) {
+        view.clicks.push(at);
+        view.placed = [...view.clicks];
+        if (view.clicks.length === 4) {
+          view.clicks = aroundBlock(view.clicks);
+          if (this.isPhone() && index === 0) this.#count(view);
+        }
+      }
       this.refresh();
       if (view.clicks.length === 4) this.#locate();
       return;
@@ -721,8 +884,8 @@ export class PairHeights {
     if (this.mode === 'distance' && index === 0 && !this.pending && !event.shiftKey) {
       const point = closest(this.points, at);
       if (point) return this.#end(point);
-    } else if (this.mode && this.mode !== 'distance') return index ? this.#message('Choose the object in picture 1.', true) : this.#choose(at);
-    if (index === 0) return event.shiftKey ? this.#matchByHand(at) : this.#measure(at);
+    } else if (this.mode === 'pick' || this.mode === 'trace') return index ? this.#message('Choose the object in picture 1.', true) : this.#choose(at);
+    if (index === 0) return event.shiftKey || this.mode === 'hand' ? this.#matchByHand(at) : this.#measure(at);
     if (!this.pending) return this.#message('Click the point in picture 1 first.', true);
     if (this.live && !this.live.good) return this.#message('Hold the camera still, then click.', true);
     const result = triangulate(this.views[0].camera, this.pending, view.camera, at);
@@ -743,6 +906,8 @@ export class PairHeights {
       this.points.push(item);
     }
     if (this.live) this.#settle(item); // The second view may be a newer one.
+    this.last = item;
+    this.shown = this.shownFor;
     this.refresh();
     return item;
   }
@@ -762,6 +927,7 @@ export class PairHeights {
     this.ends = [];
     this.pending = null;
     this.notice = '';
+    this.shown = this.shownFor;
     this.refresh();
   }
 
@@ -783,7 +949,7 @@ export class PairHeights {
   async #scan(where) {
     const run = {};
     this.scanRun = run;
-    $('loupe').hidden = true;
+    hideLoupe();
     this.mode = '';
     this.trace = [];
     this.notice = '';
@@ -800,6 +966,7 @@ export class PairHeights {
     this.scanRun = null;
     if (scan) {
       this.scan = { ...scan, picture: paintScan(scan) };
+      this.last = null; // So that a phone tells about the scan.
       this.outline = where.outline ?? scan.outline;
     }
     this.notice = problem; // Stays until the next action.
@@ -813,7 +980,7 @@ export class PairHeights {
     const [first, second] = this.views;
     const reason = !this.active ? 'Only with two pictures.' : !this.#ready ? (this.live ? 'Slide the camera sideways first.' : 'Take two pictures and match the grid first.')
       : this.scanRun ? 'Wait for the scan to finish.' : '';
-    const tools = { 'height-open': '', 'distance-open': 'distance', 'scan-pick': 'pick', 'scan-trace': 'trace', 'scan-all': null };
+    const tools = { 'height-open': '', 'distance-open': 'distance', 'scan-pick': 'pick', 'scan-trace': 'trace', 'scan-all': null, 'hand-open': 'hand' };
     for (const [id, mode] of Object.entries(tools)) {
       $(id).disabled = Boolean(reason);
       $(id).title = reason;
@@ -942,7 +1109,7 @@ export class PairHeights {
       if (!same) this.distances.push({ name: `Distance ${ends[0].id} to ${ends[1].id}`, ends });
       const { length } = measureLine(this.views[0].camera, ends);
       this.#setMode('');
-      if (this.scan) $('loupe').hidden = true;
+      if (this.scan) hideLoupe();
       this.notice = `From point ${ends[0].id} to point ${ends[1].id}: ${formatLength(length, this.getUnit())}.`;
     }
     this.refresh();
@@ -968,13 +1135,20 @@ export class PairHeights {
     if (!this.#cornersDone) return this.refresh();
     const square = parseLength($('pair-square').value, this.getUnit());
     if (!square) return this.#message('Enter the size of one square, such as 1 in or 25.4 mm.', true);
+    const { columns, rows } = this.#counts();
+    if (!columns || !rows) return this.#message('Enter how many squares are inside your 4 clicks.', true);
+    if (this.setup) return this.#finishSetup(square);
     const run = {};
     this.run = run;
+    this.matching = true;
     $('pair-submit').disabled = true;
+    this.onChange();
     const { live } = this;
     const { replies, error } = await this.#askGrids(square);
     if (this.run !== run) return;
+    this.matching = false;
     $('pair-submit').disabled = false;
+    this.onChange();
     if (error) return this.#message(error, true);
     if (live) {
       const [first] = this.views;
@@ -1000,28 +1174,29 @@ export class PairHeights {
     this.#showSpots();
   }
 
+  /** Measure the grid in one picture. options are the rest of the request. Anything wrong is in its error. */
+  async #askGrid({ canvas, clicks }, options) {
+    try {
+      const query = new URLSearchParams({
+        corners: clicks.flat().map((value) => Math.max(0, value).toFixed(2)).join(','),
+        columns: $('pair-columns').value, rows: $('pair-rows').value, ...options,
+      });
+      const body = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.95); });
+      const response = await fetch(`/api/grid?${query}`, { method: 'POST', body });
+      if (!response.ok) throw new Error();
+      const reply = await response.json();
+      return reply.error || reply.camera ? reply : { ...reply, error: 'click the corners in order, going around the block.' };
+    } catch {
+      return { error: 'Could not measure the grid. Check that “da3d ui” is running; restart it if it was updated.' };
+    }
+  }
+
   /** Find both cameras from the grid, with each focal length multiplied by change. */
   async #askGrids(square, change = 1) {
-    let error = '';
     const views = this.live ? this.views.slice(0, 1) : this.views;
-    const replies = await Promise.all(views.map(async ({ canvas, clicks, focal }, index) => {
-      try {
-        const query = new URLSearchParams({
-          corners: clicks.flat().map((value) => Math.max(0, value).toFixed(2)).join(','),
-          columns: $('pair-columns').value, rows: $('pair-rows').value, square, focal: focal * change, exact: true,
-        });
-        const body = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.95); });
-        const response = await fetch(`/api/grid?${query}`, { method: 'POST', body });
-        if (!response.ok) throw new Error();
-        const reply = await response.json();
-        if (reply.error) error ||= `Picture ${index + 1}: ${reply.error}`;
-        else if (!reply.camera) error ||= `Picture ${index + 1}: click the corners in order, going around the block.`;
-        return reply;
-      } catch {
-        error ||= 'Could not measure the grids. Check that “da3d ui” is running; restart it if it was updated.';
-        return null;
-      }
-    }));
+    const replies = await Promise.all(views.map((view) => this.#askGrid(view, { square, focal: view.focal * change, exact: true })));
+    const wrong = replies.findIndex(({ error: problem }) => problem);
+    let error = wrong < 0 ? '' : `Picture ${wrong + 1}: ${replies[wrong].error}`;
     if (this.live) return { replies, error };
     if (!error && replies[0].firstSide !== replies[1].firstSide) {
       error = 'The first corner is not the same one in both pictures. Press Click corners again and start at the same corner.';
@@ -1080,6 +1255,9 @@ export class PairHeights {
   }
 
   #draw() {
+    const [first, second] = this.views;
+    const suits = Number(this.live ? Boolean(first?.camera) : Boolean(second) && !this.#ready && first?.clicks.length === 4);
+    if (suits !== this.shownFor) Object.assign(this, { shown: suits, shownFor: suits });
     $('pair-save').disabled = !this.views.every(Boolean);
     const step = this.#ready ? (this.scan ? 3 : 2) : this.live ? Number(!this.#gridDone) : Number(this.views.every(Boolean));
     [...$('pair-steps').children].forEach((item, index) => {
@@ -1091,14 +1269,17 @@ export class PairHeights {
     const top = this.#highest;
     $('pair-submit').disabled = !this.#cornersDone || this.#gridDone;
     this.#drawButtons();
-    for (const [index, { overlay, canvas }] of this.sides.entries()) {
+    for (const [index, { root, overlay, canvas }] of this.sides.entries()) {
+      root.classList.toggle('shown', index === this.shown);
       if (index === 1 && this.live && !this.live.good) { // It shows another picture than the second view.
         overlay.replaceChildren();
         continue;
       }
       const view = this.views[index];
       const nodes = [];
-      const size = canvas.width / 100;
+      // Marks grow with the picture, but stay readable on a phone.
+      const pixel = this.isPhone() && overlay.clientWidth ? Math.max(canvas.width / overlay.clientWidth, canvas.height / overlay.clientHeight) : 0;
+      const size = Math.max(canvas.width / 100, pixel * 5);
       const cross = ([x, y], kind, text) => {
         // A cross leaves the exact spot visible.
         const [cx, cy] = [x + 0.5, y + 0.5];
@@ -1150,6 +1331,7 @@ export class PairHeights {
       }
       overlay.replaceChildren(...nodes);
     }
+    this.onChange();
   }
 
   #drawButtons() {
@@ -1187,32 +1369,13 @@ export class PairHeights {
   }
 
   #magnify(index, event) {
-    const loupe = $('loupe');
     const at = this.#position(index, event);
     if (this.scan) this.#drawLegend(at && index === 0 ? readScan(this.scan, at) : null);
     else this.#drawLegend(at && this.spots.filter(({ pixels }) => apart(pixels[index], at) <= SPOT_REACH)
       .sort((a, b) => apart(a.pixels[index], at) - apart(b.pixels[index], at))[0]);
-    loupe.hidden = !at || Boolean(this.scan && !this.mode && !this.pending); // It would cover the map.
-    if (loupe.hidden) return;
-    const context = loupe.getContext('2d');
-    const span = loupe.width / ZOOM;
-    context.imageSmoothingEnabled = false;
-    context.fillStyle = '#000';
-    context.fillRect(0, 0, loupe.width, loupe.height);
-    context.drawImage(
-      this.sides[index].canvas, at[0] + 0.5 - span / 2, at[1] + 0.5 - span / 2, span, span, 0, 0, loupe.width, loupe.height,
-    );
-    context.strokeStyle = getComputedStyle(loupe).borderColor;
-    context.beginPath();
-    const middle = loupe.width / 2;
-    for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      context.moveTo(middle + x * 5, middle + y * 5);
-      context.lineTo(middle + x * middle, middle + y * middle);
-    }
-    context.stroke();
-    const left = event.clientX + 24 + loupe.width > innerWidth ? event.clientX - 24 - loupe.width : event.clientX + 24;
-    loupe.style.left = `${left}px`;
-    loupe.style.top = `${Math.max(0, event.clientY - 24 - loupe.height)}px`;
+    // It would cover the map, unless a finger does already.
+    if (!at || (this.scan && !this.mode && !this.pending && !isFinger(event))) return hideLoupe();
+    showLoupe(this.sides[index].canvas, at, event);
   }
 
   /** One line of the results. Anything with an item can be named and compared with a hand measurement. */
@@ -1240,7 +1403,12 @@ export class PairHeights {
     }
     const last = document.createElement('span');
     last.append(...buttons.flatMap((button) => [button, ' ']));
-    for (const content of [id, item ? name : what, result, error, item ? actual : '', off, details, last]) row.insertCell().append(content);
+    const labels = ['', '', '', '', 'Measured by hand', 'Off by', '', '']; // A phone shows rows as cards, without the table's head.
+    for (const [index, content] of [id, item ? name : what, result, error, item ? actual : '', off, details, last].entries()) {
+      const cell = row.insertCell();
+      cell.append(content);
+      if (item && labels[index]) cell.dataset.label = labels[index];
+    }
     row.cells[6].className = 'details';
     return row;
   }
@@ -1271,11 +1439,15 @@ export class PairHeights {
     update('pair-rows-body', this.points, (item) => this.#heightRow(item, unit));
   }
 
+  #size({ size }) {
+    const [length, width] = size.map((side) => formatLength(side, this.getUnit()));
+    return `${length} long, ${width} wide`;
+  }
+
   #scanRow(scan, unit) {
     const result = document.createElement('span');
     result.id = 'scan-summary';
-    const [length, width] = scan.size.map((side) => formatLength(side, unit));
-    result.textContent = `${length} long, ${width} wide`;
+    result.textContent = this.#size(scan);
     return this.#row({
       id: '', what: 'Scan', result, error: `heights ± ${formatLength(scan.pixel, unit)}`,
       details: `Heights ${formatLength(scan.low, unit)} to ${formatLength(scan.high, unit)}. `

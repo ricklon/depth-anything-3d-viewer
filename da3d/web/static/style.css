@@ -19,6 +19,7 @@ h1.cr-logo { margin-right: 12px; font-size: 18px; }
 .cr-btn.sm { white-space: nowrap; }
 .cr-btn.quiet { background: var(--cr-panel); color: var(--cr-ink); box-shadow: none; }
 .cr-btn[aria-pressed=true] { background: var(--cr-key); color: var(--cr-key-ink); }
+.tools.modes { gap: 0; }
 .modes { display: flex; border: 3px solid var(--cr-key-edge); border-radius: var(--cr-radius-sm); overflow: hidden; }
 .modes button { min-height: 32px; padding: 0 14px; border: 0; background: var(--cr-panel); color: var(--cr-ink); font: 700 13px/1 var(--cr-sans); text-transform: uppercase; letter-spacing: .02em; cursor: pointer; touch-action: manipulation; }
 .modes button + button { border-left: 3px solid var(--cr-key-edge); }
@@ -161,3 +162,10 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
   #session-bar :is(select, input), header select { min-height: 32px; }
   header .cr-mode { min-height: 32px; }
 }
+.pair-buttons .check { font-size: 13px; color: var(--on-dark); }
+
+/* These belong to the phone layout, in phone.css. */
+body:not(.phone) :is(#phone-tabs, #guide, #guide-live, #bar) { display: none; }
+#flash { position: fixed; inset: 0; z-index: 20; background: #fff; opacity: 0; pointer-events: none; }
+#flash.on { animation: flash .35s ease-out; }
+@keyframes flash { from { opacity: .85; } }

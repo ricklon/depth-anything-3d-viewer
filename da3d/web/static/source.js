@@ -25,7 +25,8 @@ export class FrameSource {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
-        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+        // Until a camera is chosen, phones should use the one on the back.
+        ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } }),
         width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 },
       },
     });

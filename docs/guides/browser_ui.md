@@ -27,11 +27,34 @@ tailscale serve --bg 7870                         # turn off: tailscale serve --
 
 Then open `https://mypc.example.ts.net`.
 
-- The page uses the camera of the device that shows it, so calibrate each device.
+- The page uses the camera of the device that shows it, so calibrate each device. For phones, see
+  [Measure with a phone](#measure-with-a-phone).
 - Sessions and calibrations stay in each browser. Move sessions with **Save to file**.
 - One live view works at a time. Starting another stops the first.
 - There is no login. Anyone your tailnet's rules let reach this computer can use the page. Do not use
   Tailscale Funnel, which would open it to the internet.
+
+## Measure with a phone
+
+On a small screen the page shows one step at a time, with one large key for the next one. Everything
+else is under **More**, and your heights are under **Results**.
+
+1. **Start camera**, and allow it. The rear camera is used; choose another under **More**.
+2. **Set up this camera**, the first time only. Clear the mat and take one picture from a low angle.
+   Touch the 4 corners of a block of squares: drag to aim with the magnifier, then lift your finger.
+   Check the number and size of the squares, then press **Match the mat**.
+3. **Take picture 1** of the objects, from above, with bare squares around them. The mat is usually
+   found by itself.
+4. **Slide sideways** without touching the objects, then hold still. The screen flashes, with a sound
+   (and a buzz on Android), when picture 2 is kept.
+5. **Measure:** touch a corner or mark. **Scan object** makes a height map to export.
+
+The first measurement on a new phone should be something you know the height of. Enter it under
+**Results**, in **Measured by hand**, and press **Calibrate**. One tilted picture gets the focal length
+close; a known height makes it exact.
+
+Turn off **Keep it automatically** under **More** to press **Keep this picture** yourself.
+**Keep sliding** carries on after a picture was kept, to improve on it.
 
 ## Sources
 

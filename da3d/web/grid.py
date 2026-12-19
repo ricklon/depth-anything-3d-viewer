@@ -9,6 +9,7 @@ from scipy.optimize import brentq, least_squares
 MAX_SQUARES = 60
 MIN_CORNERS = 8
 MIN_SPACING = 8  # Pixels; closer grid lines cannot be told apart reliably.
+TILTED = 1.6  # How much a tilt may change the shape of a block of squares, for guessing its size.
 INLIER_PIXELS = 0.8
 MAX_RMS_PIXELS = 1.5  # A worse fit means the cells are not square, so the count is wrong.
 EXTEND = (0, 1, 2, 4, 6)  # Squares to search beyond the clicked block, a step at a time.
@@ -276,15 +277,18 @@ def suggest_count(image: np.ndarray, corners, focal: float) -> tuple[int, int] |
     width, height = np.ptp(np.asarray(corners), axis=0)
     if min(sides.min(), width, height) < MIN_SPACING:
         return None
-    # A coarser count can also land on real lines, so try the finest first.
+    # A tilted block looks shorter than it is, so compare several shapes. Wrong counts can also
+    # land on some real lines, but the right one finds the most crossings.
+    ratio = max(width, height) / min(width, height)
+    fits = []
     for shorter in range(12, 0, -1):
-        longer = round(shorter * max(width, height) / min(width, height))
-        count = (longer, shorter) if width >= height else (shorter, longer)
-        if longer > MAX_SQUARES or min(width / count[0], height / count[1]) < 2 * MIN_SPACING:
-            continue
-        try:
-            measure_grid(image, corners, *count, 1.0, focal)
-        except GridError:
-            continue
-        return count
-    return None
+        for longer in range(max(1, round(shorter * ratio / TILTED)), round(shorter * ratio * TILTED) + 1):
+            count = (longer, shorter) if width >= height else (shorter, longer)
+            if longer > MAX_SQUARES or min(width / count[0], height / count[1]) < 2 * MIN_SPACING:
+                continue
+            try:
+                found = measure_grid(image, corners, *count, 1.0, focal)
+            except GridError:
+                continue
+            fits.append((len(found["corners"]), count))
+    return max(fits)[1] if fits else None

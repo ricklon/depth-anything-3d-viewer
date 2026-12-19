@@ -246,6 +246,23 @@ def create_app(
                 }
             return {"error": str(error)}
 
+    @app.post("/api/count")
+    async def post_count(request: Request) -> dict:
+        """Guess how many squares across and down are inside four corners, or null."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 2 * MAX_MESSAGE_BYTES)
+        try:
+            data = json.loads(body)
+            picture = _decode_frame(base64.b64decode(data["picture"]))
+            corners = _parse_pixels(data["corners"], 4, picture)
+            focal = float(data["focal"])
+            if not 50 <= focal <= 10000:
+                raise ValueError("Not a focal length")
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            raise HTTPException(400, "Malformed count request") from error
+        return {"count": await run_in_threadpool(suggest_count, picture, corners, focal)}
+
     @app.post("/api/locate")
     async def post_locate(request: Request) -> dict:
         """Find a block of squares from the first posted picture in the second, or null."""

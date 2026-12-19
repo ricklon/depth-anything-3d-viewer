@@ -2,8 +2,10 @@ import { drawDepth } from './colormap.js';
 import { GridCalibration } from './grid.js';
 import { Measurements } from './measurements.js';
 import { PairHeights } from './pair.js';
+import { PhoneLayout } from './phone.js';
 import { decodeDepth } from './protocol.js';
 import { DepthScene } from './scene.js';
+import { allowSound, stayAwake } from './signal.js';
 import { FrameSource, frameScale } from './source.js';
 import { formatLength } from './units.js';
 
@@ -49,21 +51,32 @@ const savedUnit = localStorage.getItem('unit');
 if (savedUnit === 'in' || savedUnit === 'mm') document.querySelector(`input[name=unit][value=${savedUnit}]`).checked = true;
 const measurements = new Measurements({ getCalibration, setCalibration, getUnit, showStatus });
 const grid = new GridCalibration({ getCalibration, setCalibration, getUnit, showStatus, onClose: applySettings });
+/** Whether a camera's focal length was measured, not guessed. Heights from two pictures need nothing else. */
+const isKnown = (name) => Boolean(getCalibration(name).normal || getCalibration(name).focalKnown);
 const pair = new PairHeights({
   getUnit,
+  isPhone: () => phone.active,
+  isRunning: () => Boolean(run?.source),
+  isKnown: () => isKnown(sourceName()),
+  onChange: () => phone.update(),
   takePicture() {
     if (!run) throw new Error('Press Start first.');
     if (!source.draw) throw Object.assign(new Error('The camera is still starting. Try again in a moment.'), { starting: true });
     const name = sourceName();
-    const { focal, normal } = getCalibration(name);
-    if (!normal) throw new Error('Close this and use Calibrate from grid for this camera first.');
+    const known = isKnown(name);
+    if (!known && !phone.active) throw new Error('Close this and use Calibrate from grid for this camera first.');
+    const { focal } = getCalibration(name);
     const canvas = source.still();
-    return { canvas, source: name, focal: (focal * canvas.width) / source.canvas.width };
+    return { canvas, source: name, focal: (focal * canvas.width) / source.canvas.width, known };
   },
-  saveFocal(name, focal, canvas) {
-    const saved = calibrations[name];
-    if (!saved?.normal) return false;
+  saveFocal(name, focal, canvas, isNew = false) {
+    const saved = getCalibration(name);
+    if (!isKnown(name) && !isNew) return false;
     const value = focal * frameScale(canvas.width, canvas.height);
+    if (!saved.normal) {
+      setCalibration(name, { ...saved, focal: value, focalKnown: true });
+      return true;
+    }
     // The grid still looks the same size, so a longer focal length means it is further away.
     const change = value / saved.focal;
     const [x, y, z] = saved.normal;
@@ -76,6 +89,24 @@ const pair = new PairHeights({
   onToggle() {
     $('workspace').classList.toggle('pairing', pair.active);
     applySettings();
+    useModelIfNeeded();
+    phone.update();
+  },
+});
+const phone = new PhoneLayout({
+  pair: () => pair,
+  act(name) {
+    allowSound();
+    if (name === 'start') start();
+    else if (name === 'stop') stop();
+    else pair.act(name);
+  },
+  liveGuide: () => ({ main: run ? { label: 'Stop', act: 'stop' } : { label: 'Start camera', act: 'start' }, side: null }),
+  onChange() {
+    useModelIfNeeded();
+    pair.refresh();
+    scene?.resize();
+    phone.update();
   },
 });
 
@@ -109,11 +140,11 @@ async function listSources() {
   cameraGroup.label = 'Cameras';
   if (named.length) {
     for (const camera of named) cameraGroup.append(new Option(camera.label, `camera:${camera.deviceId}`));
-  } else if (cameras.length) {
-    // Browsers hide camera names until access is allowed.
+  } else if (navigator.mediaDevices) {
+    // Browsers hide camera names, and some phones hide the cameras too, until access is allowed.
     cameraGroup.append(new Option('Camera (press Start to allow access)', 'camera:'));
   } else {
-    const none = new Option('No camera found', '');
+    const none = new Option(isSecureContext ? 'This browser has no camera access' : 'The camera needs an https address', '');
     none.disabled = true;
     cameraGroup.append(none);
   }
@@ -125,16 +156,32 @@ async function listSources() {
   $('source').replaceChildren(cameraGroup, testGroup);
 
   const values = [...$('source').options].map((option) => option.value);
-  $('source').value = values.includes(selected) && selected ? selected : cameras.length ? values[0] : 'pattern';
+  // A phone starts with the camera used last, or one on its back.
+  const last = localStorage.getItem('phoneCamera');
+  const best = phone.active && (named.find(({ label }) => label === last) ?? named.find(({ label }) => /back|rear|environment/i.test(label)));
+  $('source').value = values.includes(selected) && selected ? selected
+    : best ? `camera:${best.deviceId}` : navigator.mediaDevices ? values[0] : 'pattern';
 }
 
 async function openSource(onEnded) {
   const choice = $('source').value;
   if (choice === 'pattern') return source.openPattern();
   if (choice === 'file') return source.openFile(file);
-  const track = await source.openCamera(choice.slice('camera:'.length), onEnded);
+  let track = await source.openCamera(choice.slice('camera:'.length), onEnded);
   await listSources(); // Names are available now.
-  $('source').value = `camera:${track.getSettings().deviceId}`;
+  if (phone.active) {
+    // Some iPhones offer several lenses as one camera. It changes lens by itself, which spoils measurements.
+    const single = /dual|triple/i.test(track.label) && choice === 'camera:'
+      && [...$('source').options].find(({ text }) => /^back camera$/i.test(text));
+    if (single) {
+      source.close();
+      track = await source.openCamera(single.value.slice('camera:'.length), onEnded);
+    }
+    localStorage.setItem('phoneCamera', track.label);
+  }
+  const { deviceId, width, height, zoom } = track.getSettings();
+  $('source').value = `camera:${deviceId}`;
+  $('camera-details').textContent = `${track.label}, ${width} × ${height} pixels${zoom ? `, zoom ${zoom}` : ''}.`;
   loadCalibration();
 }
 
@@ -154,15 +201,39 @@ async function start() {
   $('start').disabled = true;
   $('stop').disabled = false;
   $('empty').hidden = true;
+  phone.update();
   try {
     showStatus('Opening the source…');
     await openSource(() => { if (run === session) fail('The camera was disconnected.'); });
     if (run !== session) return source.close();
     session.source = sourceName();
-    showStatus('Loading the depth model…');
-    connect(session);
+    showStatus();
+    useModelIfNeeded();
+    if (phone.active) {
+      stayAwake(true);
+      pair.refresh();
+    }
   } catch (error) {
     if (run === session) fail(explain(error));
+  }
+}
+
+/** Measuring from two pictures needs only the camera, so on a phone the model is left alone then. */
+function useModelIfNeeded() {
+  const session = run;
+  if (!session?.source) return; // start() gets here once the camera is open.
+  if (phone.active && pair.active) {
+    const { socket } = session;
+    session.socket = null;
+    clearTimeout(session.timer);
+    socket?.close();
+    $('stats').textContent = '';
+    showStatus();
+  } else if (!session.socket) {
+    showStatus('Loading the depth model…');
+    session.restart = false;
+    session.ready = false;
+    connect(session);
   }
 }
 
@@ -171,14 +242,15 @@ function connect(session) {
   socket.binaryType = 'arraybuffer';
   session.socket = socket;
   socket.onopen = () => socket.send(modelRequest());
+  const isOld = () => run !== session || session.socket !== socket;
   socket.onclose = (event) => {
-    if (run !== session) return;
+    if (isOld()) return;
     fail(event.code === CLOSE_REPLACED
       ? 'Stopped because the viewer was started in another tab.'
       : 'Lost the connection. Check that “da3d ui” is still running, then press Start.');
   };
   socket.onmessage = (event) => {
-    if (run !== session) return;
+    if (isOld()) return;
     if (typeof event.data === 'string') {
       const message = JSON.parse(event.data);
       if (message.type === 'error') return fail(message.message);
@@ -204,14 +276,15 @@ function connect(session) {
 
 /** One frame is in flight at a time, so a slow model drops frames instead of lagging. */
 async function sendFrame(session) {
-  if (run !== session) return;
+  const { socket } = session;
+  if (run !== session || !socket) return;
   if (!source.draw()) {
     session.timer = setTimeout(() => sendFrame(session), 4);
     return;
   }
   try {
     const jpeg = await source.toJpeg();
-    if (run === session && session.socket.readyState === WebSocket.OPEN) session.socket.send(jpeg);
+    if (run === session && session.socket === socket && socket.readyState === WebSocket.OPEN) socket.send(jpeg);
   } catch (error) {
     if (run === session) fail(error.message);
   }
@@ -252,6 +325,9 @@ function stop() {
   $('stop').disabled = true;
   $('stats').textContent = '';
   showStatus();
+  stayAwake(false);
+  if (phone.active) pair.refresh();
+  phone.update();
 }
 
 function fail(message) {
@@ -471,4 +547,7 @@ if (wanted) {
   else showStatus(`No source matches “${wanted}”.`, true);
   if (match && query.has('autostart')) start();
 }
+// Measuring is what phones are for.
+if (phone.active && !wanted) pair.open();
+phone.update();
 document.body.dataset.ready = 'true';

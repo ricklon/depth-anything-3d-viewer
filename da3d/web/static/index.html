@@ -7,12 +7,14 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="brand/cr.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="phone.css">
   <script src="brand/theme.js" defer></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header>
     <h1 class="cr-logo"><i></i><span>Depth Anything 3D</span></h1>
+    <div id="phone-tabs"></div>
     <label class="source">Source
       <select id="source"></select>
     </label>
@@ -88,6 +90,7 @@
         <button class="cr-btn sm" id="scan-pick" type="button">Scan object</button>
         <button class="cr-btn sm" id="scan-trace" type="button">Trace object</button>
         <button class="cr-btn sm" id="scan-all" type="button">Scan everything</button>
+        <button class="cr-btn sm" id="hand-open" type="button">Match by hand</button>
       </div>
       <div class="tools"><button class="cr-btn sm key" id="export-open" type="button">Export…</button></div>
     </div>
@@ -120,22 +123,30 @@
         <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 1"></svg><div class="pair-buttons"><button class="cr-btn sm key" type="button">Take picture 1</button></div></div>
         <div class="pair-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture 2"></svg>
           <div class="pair-buttons"><button class="cr-btn sm key" type="button">Take picture 2</button> <button class="cr-btn sm key" id="pair-live" type="button">Use live camera</button>
+            <label class="check"><input id="auto-keep" type="checkbox"> Keep it automatically</label>
             <p id="live-moved" hidden><meter min="0" max="1" value="0" aria-label="How far the camera has moved"></meter> <output></output></p></div></div>
       </div>
       <form id="pair-form" class="panel-form" autocomplete="off">
+        <div id="guide">
+          <span id="guide-number" class="cr-n"></span> <h2 id="guide-title"></h2>
+          <div id="guide-pictures" class="modes" role="group" aria-label="Picture to show">
+            <button type="button" aria-label="Show picture 1">1</button><button type="button" aria-label="Show picture 2">2</button>
+          </div>
+        </div>
+        <div id="guide-live"></div>
         <h2 id="pair-title" hidden>Two pictures</h2>
         <ol id="pair-steps"><li>Take 2 pictures</li><li>Match the grid (it becomes 0 mm)</li><li>Measure, or scan an object</li><li>Export</li></ol>
         <p id="pair-ready" hidden><span></span> <button class="cr-btn sm quiet" id="setup-open" type="button">Change</button></p>
         <div id="pair-setup">
-        <label>Squares across <input id="pair-columns" type="number" min="1" max="60" required></label>
-        <label>Squares down <input id="pair-rows" type="number" min="1" max="60" required></label>
+        <label>Squares across <input id="pair-columns" type="number" inputmode="numeric" min="1" max="60" required></label>
+        <label>Squares down <input id="pair-rows" type="number" inputmode="numeric" min="1" max="60" required></label>
         <label>Size of one square <input id="pair-square" type="text" size="8"></label>
         <button class="cr-btn sm go" id="pair-submit" disabled>Match grids</button>
         <button class="cr-btn sm" id="pair-restart" type="button">Click corners again</button>
         </div>
         <p id="pair-message" role="status"></p>
         <div id="pair-legend" hidden>0 mm <span class="scale"></span> <span id="pair-highest"></span> <span id="pair-under"></span>
-          <span>Shift-click to match a point by hand.</span></div>
+          <span class="wide">Shift-click to match a point by hand.</span></div>
       </form>
       <input id="pair-file" type="file" accept=".json,application/json" hidden aria-label="Saved session file">
       <div id="pair-results" hidden>
@@ -236,6 +247,33 @@
   </dialog>
 
   <canvas id="loupe" width="150" height="150" hidden></canvas>
+  <div id="flash"></div>
+
+  <nav id="bar" aria-label="Next step">
+    <button id="bar-side" class="cr-btn key" type="button"></button>
+    <button id="bar-main" class="cr-btn go" type="button"></button>
+    <button id="bar-more" class="cr-btn" type="button">More</button>
+  </nav>
+
+  <dialog id="more" class="sheet" aria-labelledby="more-title">
+    <div class="sheet-head"><h2 id="more-title">More</h2><button class="cr-btn sm quiet" type="button">Close</button></div>
+    <section id="more-tools"></section>
+    <section id="more-pictures" class="two-only"><h3>Pictures</h3></section>
+    <section id="more-session" class="two-only"><h3>Session</h3></section>
+    <section id="more-camera"><h3>Camera</h3>
+      <p id="camera-details"></p>
+      <button id="camera-setup" class="cr-btn sm two-only" type="button">Set up this camera again</button>
+    </section>
+    <section id="more-settings"><h3>Settings</h3></section>
+  </dialog>
+
+  <dialog id="results" class="sheet" aria-labelledby="results-title">
+    <div class="sheet-head"><h2 id="results-title">Results</h2><button class="cr-btn sm quiet closes" type="button">Close</button></div>
+    <p id="results-hint">Do you know a real height? Enter it under Measured by hand, then press Calibrate. That makes this camera exact.</p>
+    <div id="results-list"></div>
+    <button id="results-next" class="cr-btn sm closes" type="button">Measure other objects</button>
+  </dialog>
+
   <input id="file" type="file" accept="image/*,video/*" hidden>
 </body>
 </html>

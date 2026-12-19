@@ -1,0 +1,110 @@
+/* The phone layout, which phone.js turns on: one picture, one large key, and the rest in sheets.
+   The brand kit has no phone parts yet. Touch targets here are at least 44px, and fields use 16px
+   text because iPhones zoom in on anything smaller. */
+.phone { font-size: 16px; --edge: max(12px, env(safe-area-inset-left)); overscroll-behavior: none; }
+.phone header { gap: 8px; padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px var(--edge); flex-wrap: nowrap; }
+.phone h1.cr-logo { margin: 0 18px 0 0; }
+.phone h1.cr-logo span, .phone footer, .phone footer + *, .phone aside, .phone #stats:empty { display: none; }
+.phone .cr-stripe { height: 8px; border-block-width: 1px; }
+.phone main + .cr-stripe { display: none; }
+.phone #phone-tabs { flex: 1; }
+.phone #phone-tabs .modes { width: 100%; max-width: 320px; margin-inline: auto; }
+.phone .modes button { flex: 1; min-height: 44px; padding: 0 4px; letter-spacing: 0; }
+.phone .cr-mode { min-height: 50px; }
+.phone #stats { position: fixed; z-index: 1; left: var(--edge); bottom: 148px; margin: 0; padding: 2px 8px; border-radius: 8px; background: var(--dark); color: var(--on-dark); font-size: 12px; }
+.phone .cr-btn.sm { min-height: 46px; font-size: 14px; }
+.phone :is(button, svg) { -webkit-tap-highlight-color: transparent; }
+.phone :is(select, input:not([type]), input[type=number], input[type=text]) { min-height: 46px; font-size: 16px; }
+.phone .check { min-height: 44px; }
+.phone .check input { width: 24px; height: 24px; }
+
+/* The step, its instruction, and the picture */
+.phone #pair { container-type: normal; }
+.phone #pair-form { order: -1; gap: 4px 10px; padding: 8px var(--edge); border: 0; border-bottom: var(--cr-edge); }
+.phone :is(#pair-title, #pair-steps, #pair-ready, #pair-submit, #pair-restart, .wide) { display: none !important; }
+.phone #guide { flex-basis: 100%; display: flex; align-items: center; gap: 10px; min-height: 46px; }
+.phone #guide h2 { flex: 1; font-size: 20px; font-weight: 700; }
+.phone #guide-pictures button { min-width: 44px; font-size: 16px; }
+.phone .panel-form p { min-height: 2.9em; }
+.phone #guide-live { flex-basis: 100%; }
+.phone #guide-live:has([hidden]) { display: none; }
+.phone #live-moved { display: flex; align-items: center; gap: 10px; min-height: 0; color: var(--cr-ink); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.phone #live-moved meter { flex: 1; height: 20px; }
+.phone #pair-message { order: 1; }
+.phone #guide-live { order: 2; }
+.phone #pair-setup { order: 3; flex-basis: 100%; flex-wrap: nowrap; gap: 8px; align-items: end; }
+.phone #pair-setup label { flex: 1; min-width: 0; font-size: 14px; }
+.phone #pair-setup input { width: 100%; }
+.phone #pair-legend { order: 4; gap: 8px; font-size: 14px; }
+.phone #pair-legend .scale { width: 70px; }
+.phone #pair-under { min-width: 0; margin-left: auto; }
+.phone .pair-views { min-height: 0; }
+.phone .pair-view:not(.shown) { display: none; }
+.phone .pair-view canvas, .phone .pair-view svg { height: 100%; }
+/* The mat is marked before its squares can be counted. */
+.phone:not(.marked) #pair-setup { display: none; }
+
+/* The keys at the bottom */
+.phone #bar { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 8px max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) var(--edge); background: var(--cr-deep); border-top: var(--cr-edge); }
+.phone #bar .cr-btn { min-height: 54px; padding: 0 12px; line-height: 1.15; font-size: 14px; }
+.phone #bar #bar-main { font-size: 16px; }
+.phone #bar .none { display: none; }
+.phone #bar .none ~ #bar-main { grid-column: 1 / 3; }
+
+/* Sheets */
+.sheet { width: 100%; max-width: 640px; max-height: 86dvh; margin: auto auto 0; padding: 0 16px max(16px, env(safe-area-inset-bottom)); border-radius: var(--cr-radius) var(--cr-radius) 0 0; border-bottom: 0; overscroll-behavior: contain; }
+.sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin-inline: -16px; padding: 10px 16px; background: var(--cr-panel); border-bottom: var(--rule); }
+.sheet section { padding-block: 14px; border-bottom: var(--rule); }
+.sheet section:last-child { border: 0; }
+.sheet h3 { margin-bottom: 10px; }
+.phone.two #more-settings > #controls > :not(#units), .phone:not(.two) .two-only, .phone.two #toolbox .tools:has(#measure), .phone:not(.two) #toolbox .tools:not(:has(#measure)) { display: none; }
+.phone #toolbox { display: grid; gap: 10px; padding: 0; border: 0; }
+.phone .pair-buttons { position: static; flex-wrap: wrap; justify-content: start; margin-bottom: 8px; }
+.phone .pair-buttons .check { flex-basis: 100%; font-size: 16px; color: var(--cr-ink); }
+.phone #session-bar { padding: 0; border: 0; }
+.phone #session-bar label { flex-basis: 100%; display: grid; gap: 4px; }
+.phone :is(#session-name, #session-list, .source, .source select) { width: 100%; max-width: none; }
+.phone .source { display: grid; gap: 4px; margin-bottom: 8px; }
+.phone .segmented span { padding-block: 10px; }
+.phone #controls > label:not(.check) { min-height: 44px; }
+#camera-details { margin-bottom: 8px; color: var(--cr-mute); font-size: 14px; }
+
+/* Results as cards instead of a wide table */
+.phone #pair-results { max-height: none; padding: 0; overflow: visible; }
+.phone #pair-results :is(table, tbody, thead, thead tr) { display: block; }
+.phone #pair-results thead th { display: none; }
+.phone #pair-results thead th:last-child { display: block; padding: 12px 0; text-align: left; }
+.phone #pair-results tbody tr { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: center; padding: 14px 0; border-top: var(--rule); }
+.phone #pair-results td { padding: 0; border: 0; text-align: left; white-space: normal; font-size: 16px; }
+.phone #pair-results td:empty { display: none; }
+.phone #pair-results td:nth-child(1) { font-weight: 700; }
+.phone #pair-results td:nth-child(2) input { width: 100%; }
+.phone #pair-results td:nth-child(3) { font-size: 22px; font-weight: 700; }
+.phone #pair-results td:nth-child(4), .phone #pair-results td:nth-child(7) { grid-column: 1 / -1; color: var(--cr-mute); font-size: 15px; }
+.phone #pair-results td:nth-child(5), .phone #pair-results td:nth-child(6) { display: flex; align-items: center; gap: 10px; }
+.phone #pair-results td:nth-child(5) { grid-column: 1 / 3; }
+.phone #pair-results td:nth-child(5) input { flex: 1; min-width: 80px; }
+.phone #pair-results td:nth-child(6):has(span:empty) { display: none; }
+.phone #pair-results td[data-label]::before { content: attr(data-label); color: var(--cr-mute); font-size: 14px; }
+.phone #pair-results td:nth-child(8) { grid-column: 1 / -1; text-align: left; }
+#results-hint { padding: 12px 0; color: var(--cr-mute); font-size: 15px; }
+#results-next { margin-top: 12px; width: 100%; }
+
+/* Live view */
+.phone #stage { min-height: 0; }
+.phone #measurements { max-height: 45%; }
+.phone #measurements table { display: block; overflow-x: auto; }
+.phone dialog:not(.sheet) { width: calc(100vw - 24px); max-height: 90dvh; }
+
+/* On its side: the picture on the left, everything else on the right */
+@media (orientation: landscape) and (max-height: 500px) {
+  .phone { display: grid; grid-template: "picture head" auto "picture status" auto "picture step" 1fr "picture keys" auto / 1fr min(340px, 44vw); }
+  .phone :is(main, #workspace, #pair) { display: contents; }
+  .phone header { grid-area: head; padding-top: max(6px, env(safe-area-inset-top)); }
+  .phone #status { grid-area: status; }
+  .phone .cr-stripe { display: none; }
+  .phone :is(.pair-views, #stage) { grid-area: picture; }
+  .phone :is(#pair-form, #measurements, #grid-panel) { grid-area: step; align-content: start; overflow-y: auto; min-height: 0; max-height: none; }
+  .phone #bar { grid-area: keys; }
+  .phone #workspace.pairing > :not(#pair) { display: none; }
+}
