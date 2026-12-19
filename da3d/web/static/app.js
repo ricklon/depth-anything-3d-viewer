@@ -167,7 +167,7 @@ async function start() {
 }
 
 function connect(session) {
-  const socket = new WebSocket(`ws://${location.host}/ws`);
+  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   socket.binaryType = 'arraybuffer';
   session.socket = socket;
   socket.onopen = () => socket.send(modelRequest());

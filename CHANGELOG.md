@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `da3d ui`: browser interface with a camera selector, live controls and 3D view
+- `da3d ui --allow-host`: open the browser UI from your other devices through Tailscale Serve
 - Browser UI: click for depth, drag a box for size, with calibration, a list and CSV export
 - Browser UI: calibrate from a grid such as a cutting mat, measure height above a surface, and use inches or mm
 - Browser UI: measure heights above a grid from two pictures, without the depth model

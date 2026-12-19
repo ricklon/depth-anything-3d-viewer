@@ -10,7 +10,7 @@ from web_fakes import INFO, FakeEstimator, grid_picture  # noqa: E402
 
 from da3d.estimators import DepthPrediction, DepthSemantics  # noqa: E402
 from da3d.web.protocol import FLAG_METRIC, HEADER, encode_depth  # noqa: E402
-from da3d.web.server import CLOSE_FORBIDDEN, CLOSE_REPLACED, create_app  # noqa: E402
+from da3d.web.server import CLOSE_FORBIDDEN, CLOSE_REPLACED, create_app, host_name  # noqa: E402
 
 
 @pytest.fixture
@@ -135,6 +135,27 @@ def test_other_websites_cannot_use_the_model(client, loaded):
 
 def test_unknown_host_names_are_rejected(client):
     assert client.get("/", headers={"host": "evil.test"}).status_code == 400
+
+
+def test_an_allowed_host_name_works_over_https():
+    name = "mypc.example.ts.net"
+    app = create_app(lambda metric: FakeEstimator(metric), INFO, [name.upper()])
+    with TestClient(app, base_url=f"https://{name}") as client:
+        assert client.get("/api/info").status_code == 200
+        assert client.get("/", headers={"host": "other.example.ts.net"}).status_code == 400
+        # Other websites still cannot use it.
+        evil = {"origin": "https://evil.test"}
+        assert client.post("/api/live", headers=evil).status_code == 403
+        own = {"origin": f"https://{name}", "host": name}
+        with client.websocket_connect(f"wss://{name}/ws", headers=own) as socket:
+            socket.send_text('{"type": "start", "metric": false, "inputSize": 518}')
+            assert socket.receive_json() == {"type": "ready"}
+
+
+@pytest.mark.parametrize("name", ["*", "*.ts.net", "https://mypc.ts.net", "mypc.ts.net:443", ""])
+def test_wildcards_and_addresses_are_not_host_names(name):
+    with pytest.raises(ValueError):
+        host_name(name)
 
 
 def test_newest_page_takes_over(client):

@@ -1564,11 +1564,16 @@ def projector_calibrate_command(args):
 def ui_command(args):
     """Serve the local browser interface."""
     try:
-        from da3d.web.server import run
+        from da3d.web.server import host_name, run
     except ImportError as error:
         sys.exit(f"Error: {error}\nInstall the browser UI with: uv sync --extra ui")
 
-    run(args.encoder, Path(args.checkpoints_dir), args.port, get_device())
+    try:
+        allow_hosts = [host_name(name) for name in args.allow_host]
+    except ValueError as error:
+        sys.exit(f"Error: {error}. Give the name only, such as mypc.example.ts.net")
+
+    run(args.encoder, Path(args.checkpoints_dir), args.port, get_device(), allow_hosts)
 
 
 def demo_command(args):
@@ -1736,6 +1741,9 @@ Examples:
                           help='Model size (vits recommended for real-time)')
     ui_parser.add_argument('--checkpoints-dir', type=str, default='./checkpoints',
                           help='Checkpoints directory')
+    ui_parser.add_argument('--allow-host', action='append', default=[], metavar='NAME',
+                          help='Also answer to this host name, for a private proxy such as '
+                               'Tailscale Serve (repeatable)')
     ui_parser.set_defaults(func=ui_command)
 
     # View3D command

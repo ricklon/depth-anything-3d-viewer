@@ -3,10 +3,11 @@
 import asyncio
 import base64
 import json
+import re
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 from urllib.parse import urlsplit
 
 import cv2
@@ -179,11 +180,25 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
-def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
-    """Build the app. load_estimator(metric) returns a streaming depth estimator."""
+def host_name(text: str) -> str:
+    """Check a name to answer to. Wildcards would let any website reach the app."""
+    name = text.strip().lower()
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*", name):
+        raise ValueError(f"Not a host name: {text}")
+    return name
+
+
+def create_app(
+    load_estimator: Callable[[bool], object], info: dict, allow_hosts: Sequence[str] = ()
+) -> FastAPI:
+    """Build the app. load_estimator(metric) returns a streaming depth estimator.
+
+    allow_hosts are extra names to answer to, for a private proxy such as Tailscale Serve.
+    """
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     # Checking Host stops a remote site from reaching us by rebinding its DNS name.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    hosts = ["localhost", "127.0.0.1", *map(host_name, allow_hosts)]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts, www_redirect=False)
     service = DepthService(load_estimator)
     active: WebSocket | None = None
     scanning = asyncio.Lock()
@@ -378,7 +393,9 @@ def create_app(load_estimator: Callable[[bool], object], info: dict) -> FastAPI:
     return app
 
 
-def run(encoder: str, checkpoints_dir: Path, port: int, device: str) -> None:
+def run(
+    encoder: str, checkpoints_dir: Path, port: int, device: str, allow_hosts: Sequence[str] = ()
+) -> None:
     """Serve the interface on this computer until interrupted."""
     import uvicorn
 
@@ -405,9 +422,13 @@ def run(encoder: str, checkpoints_dir: Path, port: int, device: str) -> None:
         "metric": checkpoint(True).exists(),
     }
     print(f"\nOpen http://localhost:{port} in your browser. Press Ctrl+C to stop.")
-    print("Only this computer can reach it.\n")
+    if allow_hosts:
+        print(f"Also answers to {', '.join(allow_hosts)}, through a proxy on this computer.")
+        print("There is no login: anyone who can reach that address can use it.\n")
+    else:
+        print("Only this computer can reach it.\n")
     uvicorn.run(
-        create_app(load_estimator, info),
+        create_app(load_estimator, info, allow_hosts),
         host="127.0.0.1",
         port=port,
         ws_max_size=MAX_MESSAGE_BYTES,

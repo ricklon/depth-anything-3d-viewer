@@ -14,6 +14,25 @@ On WSL, open the page in your normal **Windows** browser. It uses Windows camera
 `usbipd` is not needed. A camera attached to WSL is hidden from Windows; return it with
 `usbipd detach --busid <id>`.
 
+## Use it from your other devices
+
+The page only answers to `localhost`. With [Tailscale](https://tailscale.com) you can open it from
+your own phone, tablet or laptop. Browsers only allow the camera over HTTPS, which Tailscale Serve
+provides; turn on HTTPS certificates for your tailnet first.
+
+```bash
+uv run da3d ui --allow-host mypc.example.ts.net   # this computer's full Tailscale name
+tailscale serve --bg 7870                         # turn off: tailscale serve --https=443 off
+```
+
+Then open `https://mypc.example.ts.net`.
+
+- The page uses the camera of the device that shows it, so calibrate each device.
+- Sessions and calibrations stay in each browser. Move sessions with **Save to file**.
+- One live view works at a time. Starting another stops the first.
+- There is no login. Anyone your tailnet's rules let reach this computer can use the page. Do not use
+  Tailscale Funnel, which would open it to the internet.
+
 ## Sources
 
 | Source | Use it for |
