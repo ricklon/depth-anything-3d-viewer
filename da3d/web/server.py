@@ -31,6 +31,7 @@ from starlette.requests import HTTPConnection
 
 from da3d.web.export import PARTS, SMOOTHING, export_scan
 from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
+from da3d.web.known import find_sheet, measure_object, measure_sheet
 from da3d.web.lithophane import MOST_STEPS, NOZZLES, RELIEFS, SIZES, Lithophane, make_files, preview_jpeg
 from da3d.web.live import follow
 from da3d.web.locate import locate_block
@@ -396,6 +397,42 @@ def create_app(
             raise HTTPException(400, "Malformed locate request") from error
         found = await run_in_threadpool(locate_block, known, *block, picture)
         return {"corners": None if found is None else found.tolist()}
+
+    @app.post("/api/sheet")
+    async def post_sheet(request: Request) -> dict:
+        """Recognise the app's own printed grid, and say which of its squares are in the picture."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 2 * MAX_MESSAGE_BYTES)
+        try:
+            picture = _decode_frame(base64.b64decode(json.loads(body)["picture"]))
+        except (ValueError, TypeError, KeyError) as error:
+            raise HTTPException(400, "Malformed sheet request") from error
+        return await run_in_threadpool(find_sheet, picture) or {"corners": None}
+
+    @app.post("/api/object")
+    async def post_object(request: Request) -> dict:
+        """Work out the focal length from an object of known size. Expected failures return an error."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 2 * MAX_MESSAGE_BYTES)
+        try:
+            data = json.loads(body)
+            picture = _decode_frame(base64.b64decode(data["picture"]))
+            size, distance, corners = data["size"], data["distance"], data["corners"]
+            lengths = [float(side) for side in size or ()] + ([] if distance is None else [float(distance)])
+            if len(size or (0, 0)) != 2 or not all(0.001 <= length <= 100 for length in lengths):
+                raise ValueError("Not a length")
+            if corners is not None:
+                corners = _parse_pixels(corners, 4, picture)
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            raise HTTPException(400, "Malformed object request") from error
+        try:
+            if size is None:
+                return await run_in_threadpool(measure_sheet, picture)
+            return await run_in_threadpool(measure_object, picture, size, distance, corners)
+        except GridError as error:
+            return {"error": str(error)}
 
     @app.post("/api/live")
     async def post_live(request: Request) -> dict:

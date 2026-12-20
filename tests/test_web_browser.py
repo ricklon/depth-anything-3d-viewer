@@ -269,6 +269,102 @@ def test_calibration_corrects_every_reading_and_is_remembered(page):
     expect(cells(page).nth(2)).to_have_text("2.00 m")
 
 
+def test_an_object_of_known_size_calibrates_for_two_pictures(page):
+    page.click("#object-open")
+    expect(page.locator("#status")).to_contain_text("press Start")
+    begin(page, "pattern")
+    page.click("#object-open")
+    page.get_by_role("button", name="Drag a box instead").click()
+    expect(page.locator("#stats")).to_contain_text("1.00 m – 3.00 m")
+    hint = page.locator("#surface-hint")
+    expect(hint).to_contain_text("known size")
+    drag(page, [0.5, 0.5])  # A click has no size.
+    expect(page.locator("#status")).to_contain_text("Drag a box")
+    expect(hint).to_be_visible()
+
+    drag(page, [0.25, 0.25], [0.75, 0.75])
+    expect(page.locator("#calibrate")).to_be_visible()
+    expect(hint).to_be_hidden()
+    page.fill("#calibrate-width", "240 mm")
+    page.get_by_role("button", name="Apply").click()
+    expect(page.locator("#calibrate-error")).to_contain_text("Enter the distance too")
+    page.fill("#calibrate-distance", "500 mm")
+    page.get_by_role("button", name="Apply").click()
+    expect(page.locator("#status")).to_contain_text("Two pictures too")
+    expect(page.locator("#calibrated")).to_be_visible()
+    expect(page.locator("#focal-value")).to_have_text("500 px")  # 240 pixels wide, 240 mm at 500 mm.
+
+    page.click("#pair-open")
+    page.get_by_role("button", name="Take picture 1").click()
+    expect(page.get_by_role("button", name="Retake picture 1")).to_be_visible()
+    expect(page.locator("#pair-live")).to_be_enabled()
+
+    # A width alone leans on the model's distance, so it is not good enough for that.
+    page.click("#pair-close")
+    page.get_by_role("button", name="Calibrate", exact=True).click()
+    page.fill("#calibrate-width", "250 mm")
+    page.get_by_role("button", name="Apply").click()
+    expect(page.locator("#calibrated")).to_be_hidden()
+
+    page.click("#object-open")
+    page.get_by_role("button", name="Drag a box instead").click()
+    page.keyboard.press("Escape")
+    expect(hint).to_be_hidden()
+    page.click("#surface-open")
+    expect(hint).to_contain_text("zero height")
+
+
+def test_a_card_is_found_and_calibrates_by_itself(page, tmp_path):
+    from web_fakes import card_drawing, flat_picture
+
+    cv2.imwrite(str(tmp_path / "card.png"), flat_picture(card_drawing(), (0.0856, 0.05398)))
+    page.set_input_files("#file", tmp_path / "card.png")
+    expect(page.locator("#stats")).to_contain_text("fps")
+    page.click("#object-open")
+    expect(page.locator("#object")).to_be_visible()
+    expect(page.locator("#stats")).to_contain_text("1.00 m – 3.00 m")
+    main, message = page.locator("#object-main"), page.locator("#object-message")
+    main.click()
+    expect(message).to_contain_text("Found it")
+    expect(page.locator(".object-view .block")).to_be_visible()
+
+    # Another choice is tried on the same picture.
+    page.select_option("#object-kind", "other")
+    expect(message).to_contain_text("Enter the width")
+    page.fill("#object-width", "54 mm")
+    page.fill("#object-height", "85.6 mm")
+    page.fill("#object-distance", "200 mm")
+    page.locator("#object-distance").blur()
+    expect(message).to_contain_text("Found it, 200 mm")
+    main.click()
+    expect(page.locator("#object")).to_be_hidden()
+    expect(page.locator("#status")).to_contain_text("Two pictures too")
+    saved = page.evaluate("JSON.parse(localStorage.getItem('calibrations'))['card.png']")
+    assert saved["focal"] == pytest.approx(609 * 480 / 640, rel=0.03)
+    assert saved["scale"] == pytest.approx(0.1, rel=0.15)  # The stand-in model says about 2 m.
+    assert saved["focalKnown"] and len(saved["normal"]) == 3
+    expect(page.locator("#calibrated")).to_be_visible()
+
+
+def test_corners_of_an_unseen_object_can_be_marked(page, tmp_path):
+    cv2.imwrite(str(tmp_path / "plain.png"), np.full((480, 640), 120, np.uint8))
+    page.set_input_files("#file", tmp_path / "plain.png")
+    expect(page.locator("#stats")).to_contain_text("fps")
+    page.click("#object-open")
+    page.click("#object-main")
+    message = page.locator("#object-message")
+    expect(message).to_contain_text("Could not find")
+    box = page.locator(".object-view svg").bounding_box()
+    for across, down in ((0.4, 0.3), (0.6, 0.32), (0.68, 0.7)):
+        page.mouse.move(box["x"] + across * box["width"], box["y"] + down * box["height"])
+        expect(page.locator("#loupe")).to_be_visible()
+        page.mouse.down()
+        page.mouse.up()
+    expect(message).to_contain_text("1 to go")
+    page.mouse.click(box["x"] + 0.32 * box["width"], box["y"] + 0.68 * box["height"])
+    expect(page.locator(".object-view .block")).to_be_visible()
+
+
 def test_calibration_rejects_impossible_numbers(page):
     begin_measuring(page)
     drag(page, [0.25, 0.25], [0.75, 0.75])
@@ -1097,11 +1193,11 @@ def test_switching_source_mid_frame_keeps_working(page, monkeypatch):
 
 
 def test_the_toolbox_enables_the_tools_of_the_mode(page):
-    estimate = ["#measure", "#surface-open", "#grid-open"]
+    estimate = ["#measure", "#surface-open", "#grid-open", "#object-open"]
     exact = ["#height-open", "#distance-open", "#scan-pick", "#scan-trace", "#scan-all", "#export-open"]
     expect(page.locator("#pair-close")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#measure")).to_be_enabled()
-    for tool in exact + estimate[1:]:
+    for tool in exact + estimate[1:3]:
         expect(page.locator(tool)).to_be_disabled()
         assert page.locator(tool).get_attribute("title")  # Says why.
     page.click("#measure")
@@ -1125,3 +1221,48 @@ def test_two_pictures_need_a_calibrated_camera(page):
     expect(page.locator("#pair-message")).to_contain_text("Calibrate from grid")
     page.get_by_role("button", name="Live view").click()
     expect(page.locator("#overlay")).to_be_visible()
+
+
+def test_the_camera_shows_where_the_next_picture_goes(page):
+    canvases = page.locator(".pair-view canvas")
+    look = """(canvas) => {
+        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        return data.some(Boolean) ? canvas.toDataURL() : '';
+    }"""
+
+    def is_moving(index):
+        before = canvases.nth(index).evaluate(look)
+        page.wait_for_timeout(400)
+        after = canvases.nth(index).evaluate(look)
+        return bool(before and after) and before != after
+
+    def is_blank(index):
+        return canvases.nth(index).evaluate(look) == ""
+
+    # It starts as soon as the camera does, and needs no calibration.
+    page.click("#pair-open")
+    assert is_blank(0)
+    begin(page, "pattern")
+    assert is_moving(0) and is_blank(1)
+    page.get_by_role("button", name="Take picture 1").click()
+    expect(page.locator("#pair-message")).to_contain_text("Calibrate from grid")
+    assert is_moving(0)
+
+    page.click("#stop")
+    page.wait_for_timeout(200)
+    assert is_blank(0)
+
+    page.evaluate("""localStorage.setItem('calibrations', JSON.stringify(
+        { pattern: { scale: 1, focal: 450, normal: [0, 0, 1] }, 'Test pattern': { scale: 1, focal: 450, normal: [0, 0, 1] } }))""")
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    begin(page, "pattern")
+    page.click("#pair-open")
+    page.get_by_role("button", name="Take picture 1").click()
+    page.wait_for_timeout(200)
+    assert not is_moving(0) and is_moving(1)
+    page.click("#pair-live")
+    assert is_moving(1)
+    page.get_by_role("button", name="Take picture 2").click()
+    page.wait_for_timeout(200)
+    assert not is_moving(0) and not is_moving(1)

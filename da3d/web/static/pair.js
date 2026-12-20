@@ -1,5 +1,5 @@
 // Measure heights above a grid from two pictures, without using the depth model.
-import { aim, hideLoupe, isFinger, showLoupe } from './aim.js';
+import { Zoom, aim, hideLoupe, isFinger, showLoupe } from './aim.js';
 import { readExample, writeExample } from './example.js';
 import { nextStep } from './guide.js';
 import { toCsv } from './measure.js';
@@ -86,13 +86,14 @@ export class PairHeights {
    * takePicture() returns { canvas, source, focal }, or throws an Error that says why not;
    * its starting property is true if that will change by itself.
    * its known property is false if the focal length is only a guess.
+   * lookThrough() returns what the camera sees now, or null. Unlike a picture, that needs no calibration.
    * saveFocal(source, focal, canvas, isNew) updates that camera's calibration, and returns whether it could:
    * a camera without one needs isNew.
    * isPhone() says which layout is used, isRunning() whether the camera is on, isKnown() whether it is set up.
    * onChange() is called when the guide may have changed.
    */
-  constructor({ takePicture, saveFocal, getUnit, onToggle, isPhone, isRunning, isKnown, onChange }) {
-    Object.assign(this, { takePicture, saveFocal, getUnit, onToggle, isPhone, isRunning, isKnown, onChange });
+  constructor({ takePicture, lookThrough, saveFocal, getUnit, onToggle, isPhone, isRunning, isKnown, onChange }) {
+    Object.assign(this, { takePicture, lookThrough, saveFocal, getUnit, onToggle, isPhone, isRunning, isKnown, onChange });
     this.views = [null, null];
     this.points = [];
     this.pending = null; // A point clicked in the first picture only.
@@ -128,7 +129,9 @@ export class PairHeights {
       const side = {
         root, canvas: root.querySelector('canvas'), overlay: root.querySelector('svg'), take: root.querySelector('button'),
       };
+      side.zoom = new Zoom(root, side.overlay, () => this.#draw());
       aim(side.overlay, {
+        zoom: side.zoom,
         place: (event) => this.#click(index, event), move: (event) => this.#magnify(index, event), leave: hideLoupe,
       });
       return side;
@@ -247,7 +250,7 @@ export class PairHeights {
 
   refresh() {
     if (!this.active) return;
-    if (this.isPhone()) this.#viewfinder();
+    this.showCamera();
     this.#draw(); // Also chooses the picture that the instruction is about.
     this.#message(this.isPhone() ? this.guide.text
       : (this.kept ? `Your earlier heights are saved as “${this.kept}”. ` : '') + this.#instruction());
@@ -378,18 +381,23 @@ export class PairHeights {
     this.refresh();
   }
 
-  /** Before picture 1, a phone shows what the camera sees. */
-  async #viewfinder() {
+  /** The picture to take next, or -1. A phone goes on to the live camera after picture 1. */
+  get #next() {
+    if (!this.active || this.live) return -1;
+    return this.views.slice(0, this.isPhone() ? 1 : 2).findIndex((view) => !view);
+  }
+
+  /** Until a picture is taken, show what the camera sees in its place. */
+  async showCamera() {
     if (this.looking) return;
     this.looking = true;
-    while (this.active && this.isPhone() && !this.views[0]) {
+    for (let index = this.#next; index >= 0; index = this.#next) {
       if (!this.isRunning()) {
-        this.#clear(0);
+        this.#clear(index);
         break;
       }
-      try {
-        this.#paint(0, this.takePicture().canvas);
-      } catch { /* The camera is still starting. */ }
+      const seen = this.lookThrough();
+      if (seen) this.#paint(index, seen);
       await wait(60);
     }
     this.looking = false;
@@ -448,18 +456,23 @@ export class PairHeights {
       const remembered = rememberedGrid();
       // Only if it is the same block as in the other picture.
       if (remembered && (!other?.clicks.length || other.remembered)) known.push(remembered);
-      for (const grid of known) {
+      // The app's own printed grid is known without ever having been marked.
+      if (!other?.clicks.length) known.push(null);
+      for (let grid of known) {
         this.locating += 1;
         this.refresh();
         let corners = null;
         try {
-          const response = await fetch('/api/locate', {
+          const picture = base64(view.canvas, 0.9);
+          const response = await fetch(grid ? '/api/locate' : '/api/sheet', {
             method: 'POST',
-            body: JSON.stringify({
-              pictures: [grid.picture, base64(view.canvas, 0.9)], corners: grid.corners, columns: grid.columns, rows: grid.rows,
-            }),
+            body: JSON.stringify(grid ? { pictures: [grid.picture, picture], corners: grid.corners, columns: grid.columns, rows: grid.rows } : { picture }),
           });
-          if (response.ok) ({ corners } = await response.json());
+          if (response.ok) {
+            const reply = await response.json();
+            ({ corners } = reply);
+            grid ??= reply;
+          }
         } catch { /* The user can still click the corners. */ }
         this.locating -= 1;
         // The user may have retaken the picture or started clicking meanwhile.
@@ -504,7 +517,16 @@ export class PairHeights {
     } catch { /* No room: the corners will have to be clicked next time. */ }
   }
 
+  /** The camera was calibrated in another way than with a setup picture. */
+  cameraIsSetUp() {
+    this.setupAgain = false;
+    if (this.setup) this.#startAgain();
+    this.refresh();
+    this.#message('This camera is set up. Now put the objects on the mat, with bare squares around them.');
+  }
+
   #show(index, view) {
+    this.sides[index].zoom.reset();
     this.views[index] = view;
     this.#paint(index, view.canvas);
   }
@@ -519,7 +541,8 @@ export class PairHeights {
 
   #clear(index) {
     this.views[index] = null;
-    const { canvas } = this.sides[index];
+    const { canvas, zoom } = this.sides[index];
+    zoom.reset();
     canvas.width = canvas.width; // Setting the size wipes the picture.
   }
 

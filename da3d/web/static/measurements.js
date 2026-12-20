@@ -29,6 +29,7 @@ export class Measurements {
     this.frame = null;
     this.draft = null;
     this.choosingSurface = false;
+    this.choosingObject = false; // Whether the next box is for calibrating.
     this.items = [];
     try {
       // Kept for this tab only, so that a refresh does not lose them.
@@ -73,7 +74,7 @@ export class Measurements {
       this.draft = null;
       this.#add(shape);
     });
-    const cancel = () => { this.draft = null; this.chooseSurface(false); this.#drawOverlay(); };
+    const cancel = () => { this.draft = null; this.chooseSurface(false); this.chooseObject(false); this.#drawOverlay(); };
     overlay.addEventListener('pointercancel', cancel);
     addEventListener('keydown', (event) => { if (event.key === 'Escape') cancel(); });
 
@@ -111,6 +112,13 @@ export class Measurements {
 
   #add(shape) {
     const { depth, source } = this.frame;
+    const calibrating = this.choosingObject;
+    if (calibrating && !(shape.width && depth.metric)) {
+      this.#drawOverlay();
+      this.showStatus(depth.metric ? 'Drag a box around the object, from one corner to the opposite one.'
+        : 'Metric depth is still starting. Try again in a moment.', true);
+      return;
+    }
     const reading = read(depth, shape);
     if (!reading) {
       this.#drawOverlay();
@@ -128,15 +136,33 @@ export class Measurements {
       frame: [depth.width, depth.height], name: `${surface ? 'Surface' : shape.width ? 'Box' : 'Point'} ${id}`,
     });
     this.#changed();
+    if (calibrating) {
+      this.chooseObject(false);
+      this.#openCalibration(this.items.at(-1), true);
+    }
   }
 
   /** Make the next reading the zero for heights. */
   chooseSurface(choosing) {
+    if (choosing) this.choosingObject = false;
+    else if (this.choosingObject) return; // The hint is in use.
     this.choosingSurface = choosing;
     $('surface-hint').hidden = !choosing;
     $('surface-hint').textContent = `Click the surface that counts as zero height. Esc cancels.${
       choosing && !this.getCalibration(this.frame?.source).normal
         ? ' Tip: use Calibrate from grid first, so that the camera’s tilt is allowed for.' : ''}`;
+  }
+
+  /** Make the next box the object to calibrate from. */
+  chooseObject(choosing) {
+    if (!choosing && !this.choosingObject) return;
+    this.choosingObject = false;
+    this.chooseSurface(false);
+    this.choosingObject = choosing;
+    $('surface-hint').hidden = !choosing;
+    if (choosing) {
+      $('surface-hint').textContent = 'Drag a box exactly around a flat object of known size that faces the camera, such as a book. Esc cancels.';
+    }
   }
 
   #dropSurface(source) {
@@ -254,8 +280,11 @@ export class Measurements {
       ? `${formatDepth(recorded.low, item.metric, unit)} – ${formatDepth(recorded.high, item.metric, unit)}` : '–';
   }
 
-  #openCalibration(item) {
+  /** needsBoth is whether the distance and the width are both wanted, to work out the focal length. */
+  #openCalibration(item, needsBoth = false) {
     this.calibrating = item;
+    this.needsBoth = needsBoth;
+    $('calibrate-both').hidden = !item.shape.width;
     const recorded = this.#recorded(item);
     const unit = this.getUnit();
     $('calibrate-name').textContent = `${item.name} (${item.source})`;
@@ -282,12 +311,18 @@ export class Measurements {
       return;
     }
     const [distance, width, height] = lengths;
+    if (this.needsBoth && !(distance && width)) {
+      $('calibrate-error').textContent = `Enter the ${distance ? 'width' : 'distance'} too. A small object nearby looks the same as a large one far away.`;
+      return;
+    }
     const current = this.getCalibration(item.source);
     const result = { ...current, ...calibrate(item.reading, item.shape, current, { distance, width }) };
     if (result.focal < FOCAL_RANGE[0] || result.focal > FOCAL_RANGE[1]) {
       $('calibrate-error').textContent = 'That width does not fit that distance. Check both numbers and their units.';
       return;
     }
+    // A width alone relies on the model's distance, so it only measures the focal length together with a real one.
+    if (width) result.focalKnown = Boolean(distance);
     if (height) {
       const recorded = (other) => resolve(other.reading, other.shape, other.metric, result);
       result.lift = height / Math.abs(this.#offset(item, recorded, { ...result, lift: 1 }).height);
@@ -298,6 +333,7 @@ export class Measurements {
     }
     this.setCalibration(item.source, result);
     $('calibrate').close();
+    if (result.focalKnown && width) this.showStatus(`Calibrated ${item.source}. It can be used for Two pictures too.`);
   }
 
   #download() {

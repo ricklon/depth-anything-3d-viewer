@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: the Coachable Robots look, with day and night modes
 - `da3d ui --allow-host`: open the browser UI from your other devices through Tailscale Serve
 - Browser UI: click for depth, drag a box for size, with calibration, a list and CSV export
+- Browser UI: Calibrate from object, beside Calibrate from grid. It finds a bank card, a sheet of paper or the printed grid sheet by itself
+- Browser UI: the printed grid is recognised without marking its corners, also the first time
+- Browser UI: pinch to zoom the pictures on a phone, to place points exactly
 - Browser UI: calibrate from a grid such as a cutting mat, measure height above a surface, and use inches or mm
 - Browser UI: measure heights above a grid from two pictures, without the depth model
 - Browser UI: use the live camera as the second picture, with heights that update as you slide it
@@ -40,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Better default depth scaling (0.5 instead of 100.0) with new scaling system
 
 ### Fixed
+- Browser UI: a camera calibrated from an object of known size and distance is accepted for Two pictures
+- Browser UI: on a computer, Two pictures shows what the camera sees before each picture, also for a camera that is not calibrated yet
 - Browser UI: a grid of many small squares in an upright picture is no longer refused as "not square cells"
 - Browser UI: squares are counted about twice as fast, and more often correctly on printed grids
 - Browser UI: searches for points stop when the page no longer needs them, instead of slowing the next one

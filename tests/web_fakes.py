@@ -67,6 +67,32 @@ def grid_picture(
     return picture, corners
 
 
+def card_drawing():
+    """A bank card, at 4 pixels per millimetre."""
+    card = np.full((216, 342), 225, np.uint8)
+    cv2.rectangle(card, (40, 60), (90, 100), 120, -1)
+    return cv2.putText(card, "1234 5678", (40, 150), 0, 1, 60, 2)
+
+
+def flat_picture(drawing, size, focal=609.0, tilt=35.0, turn=20.0, distance=0.2, shape=(640, 480)):
+    """A drawing of size (width, height) in metres, lying on a dark table."""
+    width, height = shape
+    camera = np.array([[focal, 0, (width - 1) / 2], [0, focal, (height - 1) / 2], [0, 0, 1]])
+    rotation = cv2.Rodrigues(np.array([np.radians(tilt), 0, 0]))[0]
+    rotation = rotation @ cv2.Rodrigues(np.array([0, 0, np.radians(turn)]))[0]
+    place = np.array([0, 0, distance]) - rotation @ [size[0] / 2, size[1] / 2, 0]
+    per_pixel = np.diag([size[0] / drawing.shape[1], size[1] / drawing.shape[0], 1])
+    finer = np.array([[3, 0, 1], [0, 3, 1], [0, 0, 1]])
+    homography = finer @ camera @ np.c_[rotation[:, :2], place] @ per_pixel
+    big = (width * 3, height * 3)
+    seen = cv2.warpPerspective(drawing, homography, big, flags=cv2.INTER_AREA).astype(float)
+    inside = cv2.warpPerspective(np.full_like(drawing, 255), homography, big) / 255
+    random = np.random.default_rng(0)
+    table = cv2.resize(random.normal(90, 10, (80, 100)), big, interpolation=cv2.INTER_CUBIC)
+    picture = cv2.resize(np.where(inside > 0, seen, 0) + table * (1 - inside), shape, interpolation=cv2.INTER_AREA)
+    return np.clip(picture + random.normal(0, 3, picture.shape), 0, 255).astype(np.uint8)
+
+
 def insert_height(x, y):
     """Metres above the mat of a shape like a shoe insert, 60 by 110 mm, with a raised rim."""
     from_middle = (x / 0.03) ** 2 + (y / 0.055) ** 2

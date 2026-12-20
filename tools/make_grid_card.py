@@ -1,11 +1,18 @@
 """Make the printable grid card and grid sheet: da3d/web/static/grid-card.pdf.
 
+Also makes the pictures of them in da3d/web/sheets, which da3d/web/known.py recognises them by.
+That needs pdftoppm (Poppler).
+
 Every size is in millimetres, so it must be printed at 100%. The letters make each part of the
 grid look different, which is how the page finds the same squares in another picture.
 """
 
 import random
+import subprocess
+import tempfile
 from pathlib import Path
+
+import cv2
 
 MM = 72 / 25.4  # PDF points.
 PAGE = (215.9, 279.4)  # US Letter. What is drawn also fits on A4.
@@ -14,6 +21,7 @@ OVER = 4  # How far the lines run past the outer squares.
 CARD = (85.6, 54.0)  # The size of a bank card.
 GLYPHS = "ABCDEFGHJKLMNPRSTUVWXYZ2345679"
 TARGET = Path(__file__).parents[1] / "da3d/web/static/grid-card.pdf"
+PICTURES = TARGET.parents[1] / "sheets"
 
 
 class Page:
@@ -118,6 +126,26 @@ def make_pdf(pages) -> bytes:
     ).encode("ascii")
 
 
+def save_pictures() -> None:
+    """Crop the grids out of the pages, as SHEETS in known.py describes them."""
+    dots, margin = 4, 4  # SHEET_DOTS and SHEET_MARGIN there.
+    card_left = (PAGE[0] - 7 * SQUARE) / 2
+    card_inset = (CARD[1] - 4 * SQUARE) / 2
+    grids = {
+        "sheet": (1, (PAGE[0] - 160) / 2, 38, 160, 220),
+        "card-1": (0, card_left, 55 + card_inset, 70, 40),
+        "card-2": (0, card_left, 122 + card_inset, 70, 40),
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["pdftoppm", "-gray", "-r", str(25.4 * dots), TARGET, f"{folder}/page"], check=True)
+        pages = [cv2.imread(str(path), cv2.IMREAD_GRAYSCALE) for path in sorted(Path(folder).iterdir())]
+    for name, (page, left, top, width, height) in grids.items():
+        x, y = round((left - margin) * dots), round((top - margin) * dots)
+        picture = pages[page][y : y + (height + 2 * margin) * dots, x : x + (width + 2 * margin) * dots]
+        cv2.imwrite(str(PICTURES / f"{name}.png"), picture)
+
+
 if __name__ == "__main__":
     TARGET.write_bytes(make_pdf([card_page(), sheet_page()]))
+    save_pictures()
     print(TARGET)

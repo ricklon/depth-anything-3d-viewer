@@ -65,8 +65,8 @@ def _align(first: np.ndarray, second: np.ndarray, homography: np.ndarray) -> np.
     return best
 
 
-def locate_block(known, corners, columns: int, rows: int, picture) -> np.ndarray | None:
-    """Return the pixels in picture of corners in known, in the same order.
+def locate_homography(known, corners, columns: int, rows: int, picture) -> np.ndarray | None:
+    """Return the homography from pixels in known to pixels in picture.
 
     Both pictures show the same mat, but objects on it may have moved. corners go around a
     block of columns by rows squares. Returns None unless the mat is clearly recognised.
@@ -120,8 +120,18 @@ def locate_block(known, corners, columns: int, rows: int, picture) -> np.ndarray
     if best < max(MIN_LIKENESS, max(likeness.values()) + MIN_LEAD):
         return None
 
-    found = cv2.perspectiveTransform(around[None], homography)[0].astype(float)
-    found = (found + 0.5) / second_scale - 0.5
+    def resize(scale):  # From full-size pixels, whose centres are whole numbers.
+        return np.array([[scale, 0, scale / 2 - 0.5], [0, scale, scale / 2 - 0.5], [0, 0, 1]])
+
+    return np.linalg.inv(resize(second_scale)) @ homography @ resize(first_scale)
+
+
+def locate_block(known, corners, columns: int, rows: int, picture) -> np.ndarray | None:
+    """Return the pixels in picture of corners in known, in the same order. See locate_homography."""
+    homography = locate_homography(known, corners, columns, rows, picture)
+    if homography is None:
+        return None
+    found = cv2.perspectiveTransform(np.asarray(corners, float)[None], homography)[0]
     height, width = picture.shape[:2]
     inside = (found >= 0).all() and (found < [width, height]).all()
     return found if inside else None

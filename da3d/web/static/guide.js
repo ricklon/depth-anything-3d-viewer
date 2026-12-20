@@ -20,7 +20,7 @@ export function nextStep(state) {
     }
     if (!state.known) {
       return step(null, 'Set up this camera', 'Show only the mat, from a low angle: the far squares should look much smaller than the near ones.',
-        key('Take setup picture', 'take'));
+        key('Take setup picture', 'take'), key('Use a card', 'object'));
     }
     return step(1, 'Take picture 1', 'Hold the phone over the objects, with bare squares in view.', key('Take picture 1', 'take'));
   }
@@ -32,7 +32,7 @@ export function nextStep(state) {
     if (count < 4 && (index === 0 || second)) {
       const text = count ? 'Now the other corners of the same block.'
         : index ? 'Mark the same block as in picture 1, starting at the same corner.'
-          : 'Touch a corner of a block of bare squares. Drag to aim, then lift your finger.';
+          : 'Touch a corner of a block of bare squares. Drag to aim, then lift. Pinch to zoom in.';
       return step(number, 'Mark the mat', text, key(`${count} of 4 corners`), count ? key('Undo', 'undo') : key('Start again', 'again'));
     }
     if (live || state.setup || second) {

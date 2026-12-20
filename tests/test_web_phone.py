@@ -239,6 +239,65 @@ def test_touches_aim_before_they_place(phone, tmp_path):
     expect(phone.locator("#guide-title")).to_have_text("Set up this camera")
 
 
+def test_two_fingers_zoom_the_picture(phone, tmp_path):
+    """Then the same place on the picture is further from its neighbours, and still gets the point."""
+    finger = Finger(phone)
+    main, whole = phone.locator("#bar-main"), phone.locator(".pair-view.shown .whole")
+    picture, corners = shot(35, 0)
+    camera(phone, tmp_path / "shot", picture)
+    main.tap()
+    expect(main).to_have_text("0 of 4 corners")
+    expect(whole).to_be_hidden()
+    x, y = finger.at(corners[0])
+    before = finger.at(corners[0] + [10, 0])[0] - x
+    finger.send("touchStart", (x - 20, y))
+    finger.send("touchStart", (x - 20, y), (x + 20, y))
+    for spread in (30, 45, 60):
+        finger.send("touchMove", (x - spread, y), (x + spread, y))
+    finger.send("touchEnd")
+    expect(whole).to_be_visible()
+    expect(main).to_have_text("0 of 4 corners")
+    assert finger.at(corners[0]) == pytest.approx([x, y], abs=2)  # It stays under the fingers.
+    assert finger.at(corners[0] + [10, 0])[0] - x == pytest.approx(3 * before, rel=0.1)
+    fits(phone)
+    phone.wait_for_timeout(150)
+    finger.place(corners[0], start=(15, 12))
+    expect(main).to_have_text("1 of 4 corners")
+    mark = phone.locator(".pair-view.shown path.corner").first.get_attribute("d")
+    assert [float(value) for value in re.findall(r"M([\d.]+) ([\d.]+)v", mark)[0]][0] == pytest.approx(corners[0][0] + 0.5, abs=1)
+    whole.tap()
+    expect(whole).to_be_hidden()
+    assert finger.at(corners[0]) == pytest.approx([x, y], abs=1)
+
+
+def test_the_printed_sheet_needs_no_touching(phone, tmp_path):
+    from test_web_known import sheet_picture
+
+    camera(phone, tmp_path / "sheet", sheet_picture())
+    phone.locator("#bar-main").tap()
+    expect(phone.locator("#pair-message")).to_contain_text("This camera is set up", timeout=20000)
+    expect(phone.locator("#guide-title")).to_have_text("Take picture 1")
+    saved = phone.evaluate("JSON.parse(localStorage.getItem('calibrations'))['camera.png']")
+    assert saved["focal"] == pytest.approx(609 * 480 / 640, rel=0.03)
+
+
+def test_a_card_sets_up_the_phone(phone, tmp_path):
+    from web_fakes import card_drawing, flat_picture
+
+    camera(phone, tmp_path / "card", flat_picture(card_drawing(), (0.0856, 0.05398)))
+    phone.get_by_role("button", name="Use a card").tap()
+    expect(phone.locator("#object")).to_be_visible()
+    fits(phone)
+    phone.locator("#object-main").tap()
+    expect(phone.locator("#object-message")).to_contain_text("Found it")
+    fits(phone)
+    phone.locator("#object-main").tap()
+    expect(phone.locator("#pair-message")).to_contain_text("This camera is set up")
+    expect(phone.locator("#guide-title")).to_have_text("Take picture 1")
+    saved = phone.evaluate("JSON.parse(localStorage.getItem('calibrations'))['camera.png']")
+    assert saved["focal"] == pytest.approx(609 * 480 / 640, rel=0.03)
+
+
 @pytest.mark.parametrize("tilt", [1, 12])
 def test_a_straight_on_picture_cannot_set_up_the_camera(phone, tmp_path, tilt):
     finger = Finger(phone)

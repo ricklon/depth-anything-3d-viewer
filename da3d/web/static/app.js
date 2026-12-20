@@ -1,6 +1,8 @@
 import { drawDepth } from './colormap.js';
-import { GridCalibration } from './grid.js';
+import { GridCalibration, matchDepth } from './grid.js';
+import { ObjectCalibration } from './known.js';
 import { LithophaneDialog } from './lithophane.js';
+import { planeNormal } from './measure.js';
 import { Measurements } from './measurements.js';
 import { PairHeights } from './pair.js';
 import { PhoneLayout } from './phone.js';
@@ -59,6 +61,17 @@ const measurements = new Measurements({ getCalibration, setCalibration, getUnit,
 const grid = new GridCalibration({ getCalibration, setCalibration, getUnit, showStatus, onClose: applySettings });
 /** Whether a camera's focal length was measured, not guessed. Heights from two pictures need nothing else. */
 const isKnown = (name) => Boolean(getCalibration(name).normal || getCalibration(name).focalKnown);
+const viewfinder = document.createElement('canvas');
+const lookThrough = () => (source.draw ? source.still(viewfinder) : null);
+
+/** Take a picture at full size. known is whether its focal length was measured. */
+function shoot() {
+  if (!run) throw new Error('Press Start first.');
+  if (!source.draw) throw Object.assign(new Error('The camera is still starting. Try again in a moment.'), { starting: true });
+  const name = sourceName();
+  const canvas = source.still();
+  return { canvas, source: name, focal: (getCalibration(name).focal * canvas.width) / source.canvas.width, known: isKnown(name) };
+}
 const pair = new PairHeights({
   getUnit,
   isPhone: () => phone.active,
@@ -66,15 +79,11 @@ const pair = new PairHeights({
   isKnown: () => isKnown(sourceName()),
   onChange: () => phone.update(),
   takePicture() {
-    if (!run) throw new Error('Press Start first.');
-    if (!source.draw) throw Object.assign(new Error('The camera is still starting. Try again in a moment.'), { starting: true });
-    const name = sourceName();
-    const known = isKnown(name);
-    if (!known && !phone.active) throw new Error('Close this and use Calibrate from grid for this camera first.');
-    const { focal } = getCalibration(name);
-    const canvas = source.still();
-    return { canvas, source: name, focal: (focal * canvas.width) / source.canvas.width, known };
+    const picture = shoot();
+    if (!picture.known && !phone.active) throw new Error('This camera is not calibrated. Press Live view, then Calibrate from grid or Calibrate from object.');
+    return picture;
   },
+  lookThrough,
   saveFocal(name, focal, canvas, isNew = false) {
     const saved = getCalibration(name);
     if (!isKnown(name) && !isNew) return false;
@@ -100,6 +109,32 @@ const pair = new PairHeights({
     phone.update();
   },
 });
+const known = new ObjectCalibration({
+  getUnit,
+  lookThrough,
+  shoot: () => ({ ...shoot(), depth: !phone.active && latest?.metric && latestSource === sourceName() ? latest : null }),
+  save({ canvas, source: name, depth }, reply) {
+    if (!saveWithDepth(name, canvas, depth, reply)) pair.saveFocal(name, reply.focal, canvas, true);
+    if (pair.active) pair.cameraIsSetUp();
+    else showStatus(`Calibrated ${name}. It can be used for Two pictures too.`);
+  },
+  useBox: () => measurements.chooseObject(true),
+});
+
+/** Correct the model's distances too, from a flat object seen in both a full-size picture and its depth. */
+function saveWithDepth(name, canvas, depth, { focal, plane: [a, b, c], samples }) {
+  if (!depth) return false;
+  // The plane and places are in pixels of the picture, and the depth has fewer of them.
+  const shrink = canvas.width / depth.width;
+  const plane = [a * shrink, b * shrink, c + ((a + b) * (shrink - 1)) / 2];
+  const match = matchDepth(depth, { corners: samples.map((at) => at.map((value) => (value + 0.5) / shrink - 0.5)), plane });
+  if (!match) return false;
+  const value = focal / shrink;
+  setCalibration(name, {
+    ...getCalibration(name), scale: match.scale, focal: value, focalKnown: true, normal: planeNormal(plane, value, depth.width, depth.height),
+  });
+  return true;
+}
 const phone = new PhoneLayout({
   pair: () => pair,
   act(name) {
@@ -109,6 +144,7 @@ const phone = new PhoneLayout({
     else if (name === 'photo') takePhoto();
     else if (name === 'save') savePhoto();
     else if (name === 'open') $('photo-file').click();
+    else if (name === 'object') known.open();
     else if (name === 'retry') remakePhoto(unfinished, true);
     else pair.act(name);
   },
@@ -253,7 +289,7 @@ async function start() {
     if (phone.active) {
       stayAwake(true);
       pair.refresh();
-    }
+    } else pair.showCamera();
   } catch (error) {
     if (run === session) fail(explain(error));
   }
@@ -562,7 +598,7 @@ function applySettings() {
   $('focal-value').textContent = `${$('focal').value} px`;
   $('depth-scale-row').hidden = metric;
   $('focal-row').hidden = !metric;
-  $('calibrated').hidden = !metric || !getCalibration(sourceName()).normal;
+  $('calibrated').hidden = !metric || !isKnown(sourceName());
   const finding = isFinder();
   $('view').hidden = isFlat() || finding;
   $('camera-view').hidden = view() !== 'camera' && !finding;
@@ -570,6 +606,7 @@ function applySettings() {
   $('overlay').toggleAttribute('hidden', !isFlat() || grid.active || finding);
   showTools(metric);
   if (!isFlat() || !metric) measurements.chooseSurface(false);
+  if (!isFlat() || !metric || grid.active || pair.active) measurements.chooseObject(false);
   $('reset-view').hidden = isFlat() || finding;
   $('snapshot').hidden = finding;
   for (const id of ['photo-save', 'photo-open', 'lithophane-open']) $(id).hidden = isFlat() || finding;
@@ -597,6 +634,7 @@ function showTools(metric) {
   const switchMode = live ? finish : `Only in ${$('pair-close').textContent}.`;
   enable('pair-open', finish); // A saved session needs no camera or model.
   enable('measure', switchMode);
+  enable('object-open', switchMode || (info.metric ? '' : 'Needs the metric model. See MODELS.md.'));
   for (const id of ['surface-open', 'grid-open']) enable(id, switchMode || (measuring ? '' : 'Press Distance and size first.'));
   $('pair-open').ariaPressed = String(!live);
   $('pair-close').ariaPressed = String(live);
@@ -671,6 +709,15 @@ $('measure').onclick = () => {
     reloadModel();
   }
   applySettings();
+};
+$('object-open').onclick = () => {
+  if (!latest) return showStatus('Choose a camera and press Start, then calibrate.', true);
+  $('measure').click(); // Shows the camera picture, with metric depth on.
+  known.open();
+};
+$('camera-object').onclick = () => {
+  if (!run) start();
+  known.open();
 };
 $('surface-open').onclick = () => {
   if (!latest?.metric) return showStatus('Press Start with metric depth on, then set the surface.', true);

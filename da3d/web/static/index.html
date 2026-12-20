@@ -72,7 +72,7 @@
         <label id="focal-row" hidden>Focal length <output id="focal-value"></output>
           <input id="focal" type="range" min="100" max="3000" step="1" value="470">
         </label>
-        <p id="calibrated" hidden>Calibrated from grid. Saved in this browser for this camera.</p>
+        <p id="calibrated" hidden>Calibrated. Saved in this browser for this camera.</p>
       </form>
     </aside>
 
@@ -86,6 +86,7 @@
         <button class="cr-btn sm" id="measure" type="button">Distance and size</button>
         <button class="cr-btn sm" id="surface-open" type="button">Set surface</button>
         <button class="cr-btn sm" id="grid-open" type="button">Calibrate from grid</button>
+        <button class="cr-btn sm" id="object-open" type="button">Calibrate from object</button>
       </div>
       <div class="tools"><span>Measure</span>
         <button class="cr-btn sm" id="height-open" type="button">Height</button>
@@ -221,11 +222,42 @@
       <label id="calibrate-height-row">Height above or below the surface
         <input id="calibrate-height" type="text">
       </label>
+      <p id="calibrate-both">Enter both the distance and the width, and this camera can also be used for Two pictures. The object must be flat and face the camera.</p>
       <p id="calibrate-error" role="alert"></p>
       <div class="dialog-actions">
         <button class="cr-btn sm quiet" id="calibrate-reset" type="button">Remove calibration</button>
         <button class="cr-btn sm quiet" id="calibrate-cancel" type="button">Cancel</button>
         <button class="cr-btn sm go">Apply</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="object" aria-labelledby="object-title">
+    <form id="object-form" autocomplete="off">
+      <h2 id="object-title">Calibrate from an object</h2>
+      <label>Object
+        <select id="object-kind">
+          <option value="card">Bank card</option>
+          <option value="letter">Letter paper</option>
+          <option value="a4">A4 paper</option>
+          <option value="sheet">Grid sheet printed from here</option>
+          <option value="other">Another rectangle</option>
+        </select>
+      </label>
+      <div id="object-size" hidden>
+        <label>Width <input id="object-width" type="text"></label>
+        <label>Height <input id="object-height" type="text"></label>
+      </div>
+      <label id="object-distance-row">Distance, lens to its middle (optional)
+        <input id="object-distance" type="text">
+      </label>
+      <div class="object-view"><canvas width="480" height="360"></canvas><svg aria-label="Picture of the object"></svg></div>
+      <p id="object-message" role="status"></p>
+      <div class="dialog-actions">
+        <button class="cr-btn sm quiet" id="object-cancel" type="button">Cancel</button>
+        <button class="cr-btn sm quiet" id="object-box" type="button">Drag a box instead</button>
+        <button class="cr-btn sm" id="object-again" type="button" hidden>Take again</button>
+        <button class="cr-btn sm go" id="object-main">Take picture</button>
       </div>
     </form>
   </dialog>
@@ -321,6 +353,7 @@
     <section id="more-session" class="two-only"><h3>Session</h3></section>
     <section id="more-camera"><h3>Camera</h3>
       <p id="camera-details"></p>
+      <button id="camera-object" class="cr-btn sm two-only" type="button">Set up from a card or paper</button>
       <button id="camera-setup" class="cr-btn sm two-only" type="button">Set up this camera again</button>
       <button id="install" class="cr-btn sm" type="button" hidden>Install as an app</button>
     </section>

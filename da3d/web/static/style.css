@@ -75,7 +75,7 @@ figcaption span { float: right; }
 /* Flat pictures stop above the buttons so that every part can be clicked. */
 #stage > #camera-view, #stage > #depth-view, .overlay { height: calc(100% - 60px); }
 #camera-view, #depth-view { object-fit: contain; }
-.overlay, .pair-view svg { cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.overlay, .pair-view svg, .object-view svg { cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .overlay { position: absolute; inset: 0; width: 100%; }
 .overlay rect, .overlay circle { fill: rgb(from var(--cr-key) r g b / .12); stroke: var(--cr-key); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .overlay .draft { stroke-dasharray: 5 4; }
@@ -122,13 +122,27 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .dialog-actions #calibrate-reset { margin-right: auto; }
 
+#object { width: min(560px, 94vw); max-height: 96dvh; }
+#object-form { display: grid; gap: 10px; }
+#object-form label { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; justify-content: space-between; }
+#object-form input { width: 130px; }
+#object-size { display: grid; gap: 10px; }
+#object-size[hidden], #object-form label[hidden] { display: none; }
+#object-message { min-height: 4.2em; }
+.object-view { height: min(380px, 42dvh); }
+.object-view polygon { fill: none; stroke: var(--cr-key); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.object-view .casing { stroke: #000; stroke-width: 4; }
+.object-view .mark { fill: none; stroke: var(--cr-key); stroke-width: 2; vector-effect: non-scaling-stroke; }
+
 /* Two pictures */
 #workspace.pairing > :not(#pair, #toolbox) { display: none; }
 #pair { container-type: size; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--cr-panel); }
 .pair-views { flex: 1; min-height: 200px; display: flex; gap: 3px; background: var(--cr-line); }
-.pair-view { position: relative; flex: 1; min-width: 0; background: var(--dark); }
-.pair-view canvas, .pair-view svg { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 52px); }
-.pair-view canvas { object-fit: contain; }
+.pair-view, .object-view { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--dark); }
+:is(.pair-view, .object-view) > :is(canvas, svg) { position: absolute; left: var(--x, 0px); top: var(--y, 0px); width: calc(100% * var(--zoom, 1)); height: calc((100% - 52px) * var(--zoom, 1)); }
+.object-view > :is(canvas, svg) { height: calc(100% * var(--zoom, 1)); }
+:is(.pair-view, .object-view) canvas { object-fit: contain; }
+.whole { position: absolute; right: 8px; top: 8px; }
 @container (max-aspect-ratio: 1) { .pair-views { flex-direction: column; } }
 .pair-buttons { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; gap: 8px; align-items: center; justify-content: center; }
 #live-moved { font-size: 13px; color: var(--on-dark); }

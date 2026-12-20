@@ -43,8 +43,10 @@ else is under **More**, and your heights are under **Results**.
 
 1. **Start camera**, and allow it. The rear camera is used; choose another under **More**.
 2. **Set up this camera**, the first time only. Clear the mat and take one picture from a low angle.
-   Touch the 4 corners of a block of squares: drag to aim with the magnifier, then lift your finger.
-   Check the number and size of the squares, then press **Match the mat**.
+   The grid sheet printed from here is recognised by itself. On another mat, touch the 4 corners of a
+   block of squares: drag to aim with the magnifier, then lift your finger. Pinch to zoom in first.
+   Check the number and size of the squares, then press **Match the mat**. Or press **Use a card** to
+   set up with a bank card or a sheet of paper instead.
 3. **Take picture 1** of the objects, from above, with bare squares around them. The mat is usually
    found by itself.
 4. **Slide sideways** without touching the objects, then hold still. The screen flashes, with a sound
@@ -122,7 +124,7 @@ point at one to see why.
 
 | Group | Tools | Needs |
 |---|---|---|
-| **Live view**: Estimate | Distance and size, Set surface, Calibrate from grid | The metric model. Rough sizes only |
+| **Live view**: Estimate | Distance and size, Set surface, Calibrate from grid, Calibrate from object | The metric model. Rough sizes only |
 | **Two pictures**: Measure | Height, Distance, Scan object, Trace object, Scan everything | Two pictures of a grid |
 | Export | Height map, normal map, photo, outline, 3D model | A scan |
 
@@ -159,8 +161,21 @@ every reading from that camera, including earlier ones, and is remembered in thi
 Without a tape measure the camera must look at the mat at an angle (about 10° or more). Expect
 distance within roughly 10%, because lens distortion also looks like perspective.
 
-**From one object:** drag a box around something flat that faces the camera, press **Calibrate** on
-its row, and enter its real distance and width.
+**From an object of known size:** press **Calibrate from object** and choose a bank card, Letter or A4
+paper, the printed grid sheet, or another rectangle whose sides you enter. Lay it flat on a surface of
+another colour, tilt the camera by 30 to 45°, and press **Take picture**. The page finds the corners by
+itself. Check that the outline fits and that the distance is about right, then press **Use this**.
+
+- If it cannot find the object, mark its four corners on the picture.
+- From straight above, enter the distance from the lens to the middle of the object.
+- **Drag a box instead** works with any flat object that faces the camera. Enter its width and its
+  distance from the lens. Both are needed, because a small object nearby looks the same as a large one
+  far away.
+
+To correct a reading you already have, press **Calibrate** on its row.
+
+Either method also sets up the camera for **Two pictures**. Measuring there still needs a grid under the
+objects, which is what counts as zero height.
 
 Calibrate again if the camera or the surface moves. One calibration works best near the distance
 where it was made. Do not rely on it where accuracy matters for safety or fit.
@@ -186,9 +201,9 @@ different distances, not to measure parts.
 **Two pictures** does not use the depth model. Tall points shift more than low ones when
 the camera moves, and the grid turns that shift into a height.
 
-1. Calibrate each camera you will use with **Calibrate from grid**, entering a tape-measured
-   distance. A focal length that is 5% out makes heights about 5% out.
-2. Press **Two pictures** in the toolbox, then **Take picture 1**.
+1. Calibrate each camera you will use with **Calibrate from grid** or **Calibrate from object**,
+   entering a tape-measured distance. A focal length that is 5% out makes heights about 5% out.
+2. Press **Two pictures** in the toolbox. The camera shows where the next picture will go. Press **Take picture 1**.
 3. Keep the objects still. Move the camera about 100 mm sideways, at a similar distance, and take
    picture 2. A second calibrated camera works too: choose it under **Source** and press **Start**.
 4. Click the four outside corners of the same block in both pictures. Click the same corner first in

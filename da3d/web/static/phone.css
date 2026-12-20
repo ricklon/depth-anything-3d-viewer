@@ -40,7 +40,9 @@
 .phone #pair-under { min-width: 0; margin-left: auto; }
 .phone .pair-views { min-height: 0; }
 .phone .pair-view:not(.shown) { display: none; }
-.phone .pair-view canvas, .phone .pair-view svg { height: 100%; }
+.phone .pair-view > :is(canvas, svg) { height: calc(100% * var(--zoom, 1)); }
+.phone #object-box { display: none; }
+.phone #object { padding: 14px; }
 /* The mat is marked before its squares can be counted. */
 .phone:not(.marked) #pair-setup { display: none; }
 

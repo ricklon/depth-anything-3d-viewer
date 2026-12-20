@@ -95,7 +95,7 @@ where = ["."]
 include = ["da3d*"]
 
 [tool.setuptools.package-data]
-da3d = ["py.typed", "web/static/*", "web/static/three/*", "web/static/brand/*", "web/static/brand/fonts/*"]
+da3d = ["py.typed", "web/static/*", "web/static/three/*", "web/static/brand/*", "web/static/brand/fonts/*", "web/sheets/*"]
 
 [tool.black]
 line-length = 100
