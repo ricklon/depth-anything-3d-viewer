@@ -57,7 +57,11 @@ The first measurement on a new phone should be something you know the height of.
 **Results**, in **Measured by hand**, and press **Calibrate**. One tilted picture gets the focal length
 close; a known height makes it exact.
 
-No mat? Choose **Print a grid** (under **More** on a phone), and print it at 100%. It has two pages:
+No mat? Lay a bank card, or a sheet of Letter or A4 paper, flat beside the objects. Press **No mat?** on a
+phone, or choose it under **Zero level** on a computer. Setting up the camera with a card chooses it for
+you. Its top is then 0 mm. Keep all of it in both pictures, near the middle, and look down on it rather
+than from a low angle. In simulated pictures, heights within 100 mm of a card were usually about 1 mm off,
+and 2 mm at worst, if the focal length is right. A mat is more exact. Or choose **Print a grid** (under **More** on a phone), and print it at 100%. It has two pages:
 
 | Page | Squares | Use it for |
 |------|---------|------------|

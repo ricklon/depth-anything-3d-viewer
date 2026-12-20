@@ -8,7 +8,7 @@ const SMALL = matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: 
 const MOVES = [
   ['.modes', '#phone-tabs'], ['#live-moved', '#guide-live'], ['.source', '#more-camera'], ['#start', '#more-camera'], ['#stop', '#more-camera'], ['#toolbox', '#more-tools'],
   ['.pair-view:first-child .pair-buttons', '#more-pictures'], ['.pair-view:last-child .pair-buttons', '#more-pictures'],
-  ['#print-grid', '#more-pictures'],
+  ['#print-grid', '#more-pictures'], ['#pair-base-row', '#base-place'],
   ['#session-bar', '#more-session'], ['#controls', '#more-settings'], ['#pair-results', '#results-list'],
 ];
 
@@ -26,7 +26,7 @@ export class PhoneLayout {
       node.before(home);
       return { node, home, place: document.querySelector(place) };
     });
-    for (const id of ['more', 'results']) {
+    for (const id of ['more', 'results', 'base']) {
       const sheet = $(id);
       // Pressing a key, or beside the sheet, is the end of choosing.
       sheet.addEventListener('click', (event) => {
@@ -54,7 +54,7 @@ export class PhoneLayout {
   }
 
   #press({ act }) {
-    if (act === 'results') $('results').showModal();
+    if (act === 'results' || act === 'base') $(act).showModal();
     else if (act === 'uncount') this.#stopCount();
     else if (this.timed && TAKES_PICTURE.includes(act)) this.#startCount(act);
     else this.act(act);
@@ -102,7 +102,7 @@ export class PhoneLayout {
   #arrange() {
     document.body.classList.toggle('phone', this.active);
     $('pair-close').textContent = this.active ? '3D photo' : 'Live view';
-    for (const id of ['more', 'results']) $(id).close();
+    for (const id of ['more', 'results', 'base']) $(id).close();
     for (const { node, home, place } of this.moves) {
       if (this.active) place.append(node);
       else home.after(node);
@@ -132,6 +132,7 @@ export class PhoneLayout {
     $('guide-number').hidden = !number;
     $('guide-number').textContent = number ?? '';
     $('guide-title').textContent = title ?? '';
+    $('guide-title').classList.toggle('done', Boolean(title?.endsWith('✓')));
     $('bar-main').textContent = main.label;
     $('bar-main').disabled = !main.act;
     $('bar-main').classList.toggle('stop', main.act === 'stop');
@@ -141,6 +142,7 @@ export class PhoneLayout {
     [...$('guide-pictures').children].forEach((button, index) => {
       button.ariaPressed = String(pair.shown === index);
       button.disabled = !pair.hasPicture(index);
+      button.textContent = index && pair.live ? 'Live' : index + 1;
     });
   }
 }

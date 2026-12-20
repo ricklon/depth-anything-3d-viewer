@@ -158,7 +158,7 @@ def test_a_new_phone_is_set_up_and_then_measures_by_sliding(phone, tmp_path):
     # Then picture 1. The mat is found without touching its corners again.
     pictures = [shot(tilt, x) for tilt, x in ((10, 0.04), (9, 0.025), (6, -0.07))]
     camera(phone, tmp_path / "first", pictures[0][0])
-    expect(title).to_have_text("Take picture 1")
+    expect(title).to_have_text("Camera is ready ✓")
     main.tap()
     expect(title).to_have_text("Slide sideways", timeout=20000)
     expect(phone.locator("#guide-pictures button").nth(1)).to_have_attribute("aria-pressed", "true")
@@ -206,6 +206,30 @@ def test_a_new_phone_is_set_up_and_then_measures_by_sliding(phone, tmp_path):
     expect(side).to_have_text("Results (2)")
     main.tap()
     expect(title).to_have_text("Measure")
+
+
+def test_the_live_picture_moves_while_the_computer_is_slow(phone):
+    """With a mat or card found, but each answer taking seconds."""
+    from web_fakes import card_scene
+
+    phone.evaluate("""() => {
+        localStorage.setItem('zeroLevel', 'card');
+        localStorage.setItem('calibrations', JSON.stringify({'camera.png': {scale: 1, focal: 456.75, focalKnown: true}}));
+    }""")
+    phone.reload()
+    expect(phone.locator("body[data-ready]")).to_be_attached()
+    phone.route("**/api/live", lambda route: None)  # It never answers.
+    phone.set_input_files("#file", {"name": "camera.png", "mimeType": "image/png", "buffer": cv2.imencode(".png", card_scene()[0])[1].tobytes()})
+    phone.locator("#bar-main").tap()
+    expect(phone.locator("#guide-title")).to_have_text("Slide sideways", timeout=20000)
+    expect(phone.locator(".pair-view.shown .badge")).to_have_text("Live camera")
+    count = """() => new Promise((done) => {
+        const { prototype } = CanvasRenderingContext2D, { drawImage } = prototype, shown = document.querySelector('.pair-view.shown canvas');
+        let frames = 0;
+        prototype.drawImage = function (...all) { if (this.canvas === shown) frames += 1; return drawImage.apply(this, all); };
+        setTimeout(() => { prototype.drawImage = drawImage; done(frames); }, 1500);
+    })"""
+    assert phone.evaluate(count) >= 5
 
 
 def test_touches_aim_before_they_place(phone, tmp_path):
@@ -276,7 +300,7 @@ def test_the_printed_sheet_needs_no_touching(phone, tmp_path):
     camera(phone, tmp_path / "sheet", sheet_picture())
     phone.locator("#bar-main").tap()
     expect(phone.locator("#pair-message")).to_contain_text("This camera is set up", timeout=20000)
-    expect(phone.locator("#guide-title")).to_have_text("Take picture 1")
+    expect(phone.locator("#guide-title")).to_have_text("Camera is ready ✓")
     saved = phone.evaluate("JSON.parse(localStorage.getItem('calibrations'))['camera.png']")
     assert saved["focal"] == pytest.approx(609 * 480 / 640, rel=0.03)
 
@@ -292,10 +316,77 @@ def test_a_card_sets_up_the_phone(phone, tmp_path):
     expect(phone.locator("#object-message")).to_contain_text("Found it")
     fits(phone)
     phone.locator("#object-main").tap()
-    expect(phone.locator("#pair-message")).to_contain_text("This camera is set up")
-    expect(phone.locator("#guide-title")).to_have_text("Take picture 1")
+    expect(phone.locator("#guide-title")).to_have_text("Camera is ready ✓")
+    phone.select_option("#pair-base", "card", force=True)  # Already so, and the message stays.
+    expect(phone.locator("#guide-title")).to_have_text("Camera is ready ✓")
+    expect(phone.locator("#bar-main")).to_have_text("Take picture 1")
     saved = phone.evaluate("JSON.parse(localStorage.getItem('calibrations'))['camera.png']")
     assert saved["focal"] == pytest.approx(609 * 480 / 640, rel=0.03)
+
+    # From here on the card replaces the mat.
+    measures_beside_a_card(phone, tmp_path)
+
+
+def measures_beside_a_card(phone, folder):
+    from web_fakes import card_scene
+
+    finger = Finger(phone)
+    title, main = phone.locator("#guide-title"), phone.locator("#bar-main")
+    rows = phone.locator("#pair-rows-body tr")
+    (first, places), (second, _) = card_scene(), card_scene(0.085, tilt=7, seed=1)
+    camera(phone, folder / "first", first)
+    expect(title).to_have_text(re.compile("^(Take picture 1|Camera is ready ✓)$"))
+    expect(phone.locator(".pair-view.shown .badge")).to_have_text("Live camera")
+    fits(phone)
+    main.tap()
+    expect(title).to_have_text("Slide sideways", timeout=20000)
+    expect(phone.locator("#pair-message")).to_contain_text("Keep the card in view")
+    badge, tabs = phone.locator(".pair-view.shown .badge"), phone.locator("#guide-pictures button")
+    expect(badge).to_have_text("Live camera")
+    expect(tabs.nth(1)).to_have_text("Live")
+    fits(phone)
+    camera(phone, folder / "second", second)
+    expect(title).to_have_text("Picture 2 saved", timeout=30000)
+    expect(badge).to_have_text("Picture 2 saved")
+    expect(tabs.nth(1)).to_have_attribute("aria-pressed", "true")
+    expect(badge).to_have_text("Picture 1")  # By itself, after a moment.
+    expect(tabs.nth(1)).to_have_text("2")
+    expect(title).to_have_text("Measure", timeout=30000)
+    expect(phone.locator("body")).not_to_contain_text("Match the mat")
+    for count, place in enumerate(places, 1):
+        finger.place(place)
+        expect(rows).to_have_count(count, timeout=20000)
+    found = [float(row.locator("td").nth(2).text_content()[1:-3]) for row in rows.all()]
+    assert found == pytest.approx([30, 12], abs=2.5)
+
+
+def test_a_phone_that_is_set_up_can_do_without_a_mat(phone, tmp_path):
+    phone.evaluate("localStorage.setItem('calibrations', JSON.stringify({'camera.png': {scale: 1, focal: 456.75, focalKnown: true}}))")
+    phone.reload()
+    expect(phone.locator("body[data-ready]")).to_be_attached()
+    from web_fakes import card_scene
+
+    # Picture 1 is already taken when the page asks for a mat.
+    camera(phone, tmp_path / "early", card_scene()[0])
+    phone.locator("#bar-main").tap()
+    expect(phone.locator("#guide-title")).to_have_text("Mark the mat", timeout=20000)
+    phone.get_by_role("button", name="No mat?").tap()
+    expect(phone.locator("#base")).to_be_visible()
+    fits(phone)
+    phone.select_option("#pair-base", "card")
+    phone.get_by_role("button", name="Done").tap()
+    expect(phone.locator("#guide-title")).to_have_text("Slide sideways", timeout=20000)
+    phone.locator("#bar-side").tap()  # Start again.
+    measures_beside_a_card(phone, tmp_path)
+
+    # The choice is kept, and can be taken back.
+    phone.reload()
+    expect(phone.locator("body[data-ready]")).to_be_attached()
+    expect(phone.locator("#pair-base")).to_have_value("card")
+    phone.evaluate("document.querySelector('#base').showModal()")
+    phone.select_option("#pair-base", "mat")
+    phone.get_by_role("button", name="Done").tap()
+    assert phone.evaluate("localStorage.getItem('zeroLevel')") == "mat"
 
 
 @pytest.mark.parametrize("tilt", [1, 12])

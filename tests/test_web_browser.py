@@ -346,6 +346,53 @@ def test_a_card_is_found_and_calibrates_by_itself(page, tmp_path):
     expect(page.locator("#calibrated")).to_be_visible()
 
 
+def test_two_pictures_beside_a_card_and_their_session(page, tmp_path):
+    from web_fakes import card_scene
+
+    page.evaluate("""() => localStorage.setItem('calibrations', JSON.stringify(
+        Object.fromEntries(['a.png', 'b.png'].map((name) => [name, { scale: 1, focal: 456.75, focalKnown: true }]))))""")
+    page.reload()
+    expect(page.locator("body[data-ready]")).to_be_attached()
+    (first, places), (second, _) = card_scene(), card_scene(0.085, tilt=7, seed=1)
+    cv2.imwrite(str(tmp_path / "a.png"), first)
+    cv2.imwrite(str(tmp_path / "b.png"), second)
+    page.click("#pair-open")
+    page.select_option("#pair-base", "card")
+    expect(page.locator("#pair-message")).to_contain_text("Lay the card flat")
+    for index, name in enumerate("ab", 1):
+        page.set_input_files("#file", tmp_path / f"{name}.png")
+        expect(page.locator("#stats")).to_contain_text("fps")
+        page.get_by_role("button", name=f"Take picture {index}").click()
+    expect(page.locator("#pair-ready")).to_contain_text("Measured from the card, 85.6 mm × 54.0 mm", timeout=20000)
+    expect(page.locator("#pair-message")).to_contain_text("The card is 0 mm", timeout=20000)
+
+    def click(place):
+        x, y = page.locator(".pair-view svg").first.evaluate(
+            """(svg, [x, y]) => { const p = new DOMPoint(x + 0.5, y + 0.5).matrixTransform(svg.getScreenCTM()); return [p.x, p.y]; }""",
+            [float(value) for value in place])
+        page.mouse.click(x, y)
+
+    rows = page.locator("#pair-rows-body tr")
+    click(places[0])
+    expect(rows).to_have_count(1, timeout=20000)
+    height = rows.first.locator("td").nth(2).text_content()
+    assert float(height[1:-3]) == pytest.approx(30, abs=2.5)
+    with page.expect_download() as saving:
+        page.click("#pair-save")
+    saving.value.save_as(tmp_path / "saved.json")
+
+    # It opens again as it was, and leaves the chosen zero level alone.
+    page.click("#session-new")
+    page.select_option("#pair-base", "mat")
+    page.set_input_files("#pair-file", tmp_path / "saved.json")
+    expect(rows).to_have_count(1, timeout=20000)
+    expect(page.locator("#pair-base")).to_have_value("card")
+    again = rows.first.locator("td").nth(2).text_content()
+    assert float(again[1:-3]) == pytest.approx(float(height[1:-3]), abs=0.3)
+    page.click("#session-new")
+    expect(page.locator("#pair-base")).to_have_value("mat")
+
+
 def test_corners_of_an_unseen_object_can_be_marked(page, tmp_path):
     cv2.imwrite(str(tmp_path / "plain.png"), np.full((480, 640), 120, np.uint8))
     page.set_input_files("#file", tmp_path / "plain.png")

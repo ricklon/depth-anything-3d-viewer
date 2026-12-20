@@ -18,7 +18,7 @@ export class ObjectCalibration {
   /**
    * shoot() returns a picture as { canvas, ... }, or throws an Error that says why not.
    * lookThrough() returns what the camera sees now, or null.
-   * save(picture, reply) keeps the result. useBox() starts the way without recognition.
+   * save(picture, reply, base) keeps the result. base is the object as { kind, size }, or null for the grid. useBox() starts the way without recognition.
    */
   constructor({ shoot, lookThrough, save, useBox, getUnit }) {
     Object.assign(this, { shoot, lookThrough, save, getUnit });
@@ -157,8 +157,10 @@ export class ObjectCalibration {
 
   #apply() {
     const { picture, result } = this;
+    const size = this.#size();
     this.dialog.close();
-    this.save(picture, result);
+    const kind = $('object-kind').value;
+    this.save(picture, result, kind === 'sheet' ? null : { kind, size });
   }
 
   #position(event) {

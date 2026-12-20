@@ -15,10 +15,12 @@ const MIN_KNOWN_HEIGHT = 0.02; // Metres; a click error on anything lower would 
 const MAX_FOCAL_CHANGE = 1.25;
 const SPOT_REACH = 6; // Pixels from a click to a coloured point.
 const CLOSE_REACH = 8; // Pixels from the first traced point that finish the outline.
+const PEEK = 1800; // Milliseconds that a phone shows a new picture 2, before going on with picture 1.
 const SAVE_DELAY = 300; // Milliseconds, so that typing does not save every letter.
 const MAX_TRACKED = 40; // The server follows no more points than this.
 const STEADY = 0.005; // Metres between live pictures; a faster camera blurs and bends them.
 const GOOD_MOVE = 1 / 3; // Of the camera's height: enough for good heights, and the grid stays in view.
+const BASE_MOVE = 1 / 5; // The same for a card, which leaves a narrow picture sooner.
 const TOO_FAR = 2; // Times that; objects look too different from there.
 const SETUP_TILT = 20; // Degrees; with less, real photos gave focal lengths up to 11% wrong.
 const STEADY_READINGS = 2; // In a row, before a picture is kept automatically.
@@ -36,6 +38,19 @@ const onGrid = (corners, camera, square, seenBy = camera) => corners.map((corner
   const [x, y] = pointAtHeight(camera, corner, 0);
   return project(seenBy, [Math.round(x / square) * square, Math.round(y / square) * square, 0]);
 });
+
+/** Things that can lie beside the objects in place of a mat. */
+const BASES = { card: 'card', letter: 'paper', a4: 'paper', other: 'object' };
+const BASE_SIZES = { card: [0.0856, 0.05398], letter: [0.2159, 0.2794], a4: [0.21, 0.297] }; // In metres.
+
+/** The size that was last used for another rectangle. */
+function otherSize() {
+  try {
+    return JSON.parse(localStorage.getItem('otherRectangle'));
+  } catch {
+    return null;
+  }
+}
 
 /** The last grid that was matched: { picture, corners, columns, rows, square }. */
 function rememberedGrid() {
@@ -122,6 +137,8 @@ export class PairHeights {
     this.matching = false;
     this.captured = false; // Whether picture 2 was kept automatically.
     this.last = null; // The newest point.
+    this.justSetUp = false; // Whether to say so, until picture 1.
+    this.peek = null; // Set while a phone shows that picture 2 was saved.
     this.shown = 0; // Which picture a phone shows.
     this.shownFor = 0; // The one that suits the current step.
     this.sides = [0, 1].map((index) => {
@@ -129,6 +146,9 @@ export class PairHeights {
       const side = {
         root, canvas: root.querySelector('canvas'), overlay: root.querySelector('svg'), take: root.querySelector('button'),
       };
+      side.badge = document.createElement('span');
+      side.badge.className = 'badge';
+      root.append(side.badge);
       side.zoom = new Zoom(root, side.overlay, () => this.#draw());
       aim(side.overlay, {
         zoom: side.zoom,
@@ -144,6 +164,11 @@ export class PairHeights {
       this.byHand = true;
       this.#unmatch();
     };
+    $('pair-base').onchange = () => {
+      const kind = $('pair-base').value;
+      this.useBase(kind === 'mat' ? null : { kind, size: BASE_SIZES[kind] ?? otherSize() });
+    };
+    this.#loadBase();
     $('pair-close').onclick = () => this.close();
     $('pair-live').onclick = () => this.#goLive();
     $('pair-download').onclick = () => this.#download();
@@ -191,13 +216,60 @@ export class PairHeights {
     return !$('pair').hidden;
   }
 
+  /** Measure from this instead of a mat: { kind, size: [one side, the other] }, or null for a mat. */
+  useBase(base) {
+    localStorage.setItem('zeroLevel', base?.kind ?? 'mat');
+    if (base?.kind === 'other') localStorage.setItem('otherRectangle', JSON.stringify(base.size));
+    if (this.views.some(Boolean)) this.#branch();
+    this.#setBase(base);
+    for (const view of this.views) if (view) view.clicks = [];
+    this.byHand = false;
+    this.#unmatch();
+    if (!this.setup) this.#locate();
+  }
+
+  #setBase(base) {
+    this.base = base;
+    const other = $('pair-base').querySelector('[value=other]');
+    other.hidden = other.disabled = base?.kind !== 'other' && !otherSize();
+    $('pair-base').value = base?.kind ?? 'mat';
+  }
+
+  /** The one that was chosen last. */
+  #loadBase() {
+    const kind = localStorage.getItem('zeroLevel');
+    const size = BASE_SIZES[kind] ?? (kind === 'other' ? otherSize() : null);
+    this.#setBase(size && { kind, size });
+  }
+
+  /** What replaces the mat, in a word, or ''. */
+  get #zero() {
+    return this.base ? BASES[this.base.kind] : '';
+  }
+
+  /** Say what is really used as the zero level. */
+  #words(text) {
+    return this.base ? text.replaceAll('Grids matched', 'Matched').replace(/\b(grid|mat)\b/g, this.#zero) : text;
+  }
+
+  /** The exact corners of the block, or of what replaces the mat, as seenBy sees them. */
+  #corners(corners, camera, square, seenBy = camera) {
+    if (!this.base) return onGrid(corners, camera, square, seenBy);
+    const [width, height] = this.base.size;
+    return [[0, 0, 0], [width, 0, 0], [width, -height, 0], [0, -height, 0]].map((place) => project(seenBy, place));
+  }
+
+  get #square() {
+    return this.base ? this.base.size[0] : parseLength($('pair-square').value, this.getUnit());
+  }
+
   /** What a phone shows now. */
   get guide() {
     const [first, second] = this.views;
     const { live, mode, notice, last } = this;
     const unit = this.getUnit();
     return nextStep({
-      first: Boolean(first), second: Boolean(second), live: Boolean(live), ready: this.#ready, gridDone: this.#gridDone,
+      base: this.#zero, peek: Boolean(this.peek), justSetUp: this.justSetUp, first: Boolean(first), second: Boolean(second), live: Boolean(live), ready: this.#ready, gridDone: this.#gridDone,
       marked: this.views.map((view) => view?.clicks.length ?? 0), setup: this.setup, locating: this.locating > 0, matching: this.matching,
       running: this.isRunning(), known: this.isKnown() && !this.setupAgain,
       pending: !this.pending ? '' : this.pending === this.plain ? 'plain' : 'hand', scanning: Boolean(this.scanRun),
@@ -213,7 +285,7 @@ export class PairHeights {
   act(name) {
     const acts = {
       take: () => this.#take(0), again: () => this.#startAgain(), undo: () => this.#undo(), match: () => this.#match(),
-      keep: () => this.#hold(), slide: () => this.#goLive(), other: () => this.show(1), cancel: () => this.#setMode(''),
+      keep: () => { this.#hold(); this.#peek(); }, slide: () => this.#goLive(), other: () => this.show(1), first: () => this.show(0), cancel: () => this.#setMode(''),
       finish: () => this.#scan({ outline: this.trace }), scan: () => this.#setMode('pick'), export: () => this.#openExport(),
     };
     acts[name]();
@@ -223,8 +295,24 @@ export class PairHeights {
     return Boolean(this.views[index] || (index && this.live));
   }
 
+  /** Whether this is what the camera sees now, not a picture that was taken. */
+  isLive(index) {
+    return this.isRunning() && (this.live ? index === 1 : index === this.#next);
+  }
+
+  /** Show that picture 2 was saved. */
+  #peek() {
+    if (!this.isPhone() || !this.views[1]) return;
+    const peek = {};
+    this.show(1);
+    this.peek = peek;
+    this.refresh();
+    setTimeout(() => { if (this.peek === peek) this.show(0); }, PEEK);
+  }
+
   /** Choose the picture that a phone shows. */
   show(index) {
+    this.peek = null;
     this.shown = index;
     this.refresh();
   }
@@ -273,12 +361,18 @@ export class PairHeights {
   }
 
   #message(text, isError = false) {
-    $('pair-message').textContent = this.isPhone() ? forFingers(text) : text;
+    const said = this.#words(text);
+    $('pair-message').textContent = this.isPhone() ? forFingers(said) : said;
     $('pair-message').classList.toggle('error', isError);
   }
 
   #instruction() {
     const [first, second] = this.views;
+    if (this.base && !first) return `Lay the ${this.#zero} flat beside the objects, on the same surface. Keep all of it near the middle, and take picture 1.`;
+    if (this.base && !this.locating) {
+      const index = this.views.findIndex((view) => view && view.clicks.length < 4);
+      if (index >= 0 && (index || second || this.live)) return `Picture ${index + 1}: the ${this.#zero} was not found. Click its 4 corners (${4 - this.views[index].clicks.length} to go), or retake the picture with all of it in view.`;
+    }
     if (!first) return 'Put the objects on the grid, then take picture 1. Or open a saved session.';
     if (this.locating) return 'Looking for the grid…';
     if (!second && !this.live) return 'Without touching the objects, move the camera about 100 mm sideways and take picture 2. Or press Use live camera and watch the heights while you slide it.';
@@ -345,6 +439,7 @@ export class PairHeights {
     if (index === 1) this.live = null;
     // With heights already measured, a new picture 1 begins a new pair.
     if (this.#branch(newSession()) && index === 0) this.#clear(1);
+    this.justSetUp = false;
     if (index === 0) this.setup = !picture.known || this.setupAgain;
     this.captured = false;
     this.#show(index, { ...picture, clicks: [], camera: null });
@@ -365,6 +460,7 @@ export class PairHeights {
     this.#clear(1);
     this.setup = false;
     this.byHand = false;
+    this.#loadBase(); // An opened session may have had another.
     this.#unmatch();
   }
 
@@ -436,6 +532,7 @@ export class PairHeights {
     view.clicks = onGrid(view.clicks, reply.camera, square);
     this.#remember(square); // So that the grid is found by itself from now on.
     this.setupAgain = false;
+    this.justSetUp = true;
     this.saveFocal(view.source, reply.focal, view.canvas, true);
     this.#startAgain();
     this.notice = '';
@@ -444,6 +541,7 @@ export class PairHeights {
 
   /** Fill in corners by recognising the grid, then match. Leaves them to the user if it cannot. */
   async #locate() {
+    if (this.base) return this.#locateBase();
     let filled = false;
     for (const [index, view] of this.views.entries()) {
       const other = this.views[1 - index];
@@ -498,7 +596,43 @@ export class PairHeights {
     if (filled && columns && rows && !this.#gridDone && this.#cornersDone) await this.#match();
   }
 
+  /** The same, for a card or other rectangle in place of the mat. */
+  async #locateBase() {
+    for (const [index, view] of this.views.entries()) {
+      if (!view || view.clicks.length || this.byHand) continue;
+      const { base } = this;
+      this.locating += 1;
+      this.refresh();
+      const { replies } = await this.#askBase([view], [null]);
+      this.locating -= 1;
+      if (this.base !== base || this.views[index] !== view || view.clicks.length || this.byHand) {
+        if (!$('pair-message').classList.contains('error')) this.refresh();
+        return;
+      }
+      if (replies) view.clicks = replies[0].corners;
+    }
+    this.refresh();
+    if (this.views[0] && !this.#gridDone && this.#cornersDone && (this.live || this.views[1])) await this.#match();
+  }
+
+  /** Find the cameras of these views together. Returns { replies } or { error }. */
+  async #askBase(views, corners, change = 1) {
+    try {
+      const response = await fetch('/api/base', {
+        method: 'POST',
+        body: JSON.stringify({
+          pictures: views.map(({ canvas }) => base64(canvas, 0.95)), focals: views.map(({ focal }) => focal * change), size: this.base.size, corners,
+        }),
+      });
+      if (!response.ok) throw new Error();
+      return await response.json();
+    } catch {
+      return { error: 'Could not measure it. Check that “da3d ui” is running; restart it if it was updated.' };
+    }
+  }
+
   #counts() {
+    if (this.base) return { columns: 1, rows: 1 };
     const counts = {};
     for (const name of ['columns', 'rows']) if ($(`pair-${name}`).validity.valid) counts[name] = Number($(`pair-${name}`).value);
     return counts;
@@ -520,9 +654,11 @@ export class PairHeights {
   /** The camera was calibrated in another way than with a setup picture. */
   cameraIsSetUp() {
     this.setupAgain = false;
+    this.justSetUp = true;
     if (this.setup) this.#startAgain();
     this.refresh();
-    this.#message('This camera is set up. Now put the objects on the mat, with bare squares around them.');
+    this.#message(this.base ? `This camera is set up. Now lay the ${this.#zero} flat beside the objects, on the same surface.`
+      : 'This camera is set up. Now put the objects on the mat, with bare squares around them.');
   }
 
   #show(index, view) {
@@ -573,6 +709,7 @@ export class PairHeights {
     const { columns, rows } = this.#counts();
     if (!first.camera && columns && rows) this.#match();
     this.#follow();
+    this.#play();
   }
 
   /** Stop following, and keep the last steady picture as picture 2. */
@@ -626,9 +763,19 @@ export class PairHeights {
       } catch { /* Reported below. */ }
       // The user may have done something else meanwhile.
       if (this.live !== live || this.following !== run || this.views[0] !== first || first.camera !== camera) continue;
-      this.#paint(1, picture.canvas);
       this.#showLive(picture, reply, points);
+      if (this.live === live && live.good) this.#paint(1, picture.canvas); // The one that the marks belong to.
       await wait(reply ? 20 : 1000);
+    }
+  }
+
+  /** Keep the video moving while the computer works on one of its pictures. */
+  async #play() {
+    const run = this.following;
+    while (this.live && this.following === run) {
+      const seen = this.views[0]?.camera && !this.live.good && !document.hidden && this.lookThrough();
+      if (seen) this.#paint(1, seen);
+      await wait(60);
     }
   }
 
@@ -642,11 +789,12 @@ export class PairHeights {
       live.hint = 'Not following the camera.';
       this.#message('Could not follow the camera. Check that “da3d ui” is running; restart it if it was updated.', true);
     }
-    else if (!grid) live.hint = 'Cannot see the grid. Hold still.';
+    else if (!grid) live.hint = this.#words('Cannot see the grid. Hold still.');
     else {
-      live.moved = distanceBetween(first.camera, grid.camera) / (first.camera.position[2] * GOOD_MOVE);
+      const goodMove = first.camera.position[2] * (this.base ? BASE_MOVE : GOOD_MOVE);
+      live.moved = distanceBetween(first.camera, grid.camera) / goodMove;
       const far = formatLength(distanceBetween(first.camera, grid.camera), this.getUnit());
-      const goal = formatLength(first.camera.position[2] * GOOD_MOVE, this.getUnit());
+      const goal = formatLength(goodMove, this.getUnit());
       const steady = was && Math.hypot(...was.map((value, axis) => value - live.position[axis])) < STEADY;
       live.good = Boolean(steady && spots);
       live.hint = `${far} of ${goal}. ${!spots ? 'Slide further.' : live.moved > TOO_FAR ? 'Come back a little.' : steady ? 'Measuring.' : 'Hold still.'}`;
@@ -655,8 +803,9 @@ export class PairHeights {
     if (!live.good) return this.#draw();
 
     const began = !this.#ready;
+    if (reply.first) Object.assign(first, { camera: reply.first, clicks: this.#corners(first.clicks, reply.first, this.matched.square) });
     const second = {
-      ...picture, camera: grid.camera, found: grid.corners, clicks: onGrid(first.clicks, first.camera, this.matched.square, grid.camera),
+      ...picture, camera: grid.camera, found: grid.corners, clicks: this.#corners(first.clicks, first.camera, this.matched.square, grid.camera),
     };
     this.views[1] = second;
     points.forEach((item, index) => {
@@ -671,7 +820,8 @@ export class PairHeights {
     if (live.auto && live.steady >= STEADY_READINGS && $('auto-keep').checked) {
       signalCapture();
       this.captured = true;
-      return this.#hold();
+      this.#hold();
+      return this.#peek();
     }
     if (began) return this.refresh();
     this.#draw();
@@ -688,9 +838,9 @@ export class PairHeights {
   #text(saved) {
     // Matched counts, because the boxes may already hold the next ones.
     const grid = this.#ready ? this.matched : {
-      columns: null, rows: null, ...this.#counts(), square: parseLength($('pair-square').value, this.getUnit()),
+      columns: null, rows: null, ...this.#counts(), square: this.#square,
     };
-    return writeExample({ name: this.session.name, saved, views: this.views, points: this.points, distances: this.distances, outline: this.outline, ...grid });
+    return writeExample({ name: this.session.name, saved, views: this.views, points: this.points, distances: this.distances, outline: this.outline, base: this.base?.size ?? null, ...grid });
   }
 
   #keep() {
@@ -828,13 +978,17 @@ export class PairHeights {
   }
 
   /** Show a saved session, and work its heights out again from the pictures. */
-  async #restore({ views, points, distances, outline, columns, rows, square }, session) {
+  async #restore({ views, points, distances, outline, columns, rows, square, base }, session) {
     this.#flush();
     // Anything that goes wrong or interrupts this carries on in a copy, so the saved session stays whole.
     this.#useSession(newSession(`${session.name} (copy)`));
-    $('pair-columns').value = columns ?? '';
-    $('pair-rows').value = rows ?? '';
-    $('pair-square').value = square ? this.#squareText(square) : '';
+    const kind = base && (Object.keys(BASE_SIZES).find((name) => String(BASE_SIZES[name]) === String(base)) ?? 'other');
+    this.#setBase(base && { kind, size: base });
+    if (!base) {
+      $('pair-columns').value = columns ?? '';
+      $('pair-rows').value = rows ?? '';
+      $('pair-square').value = square ? this.#squareText(square) : '';
+    }
     views.forEach((view, index) => this.#show(index, view));
     this.byHand = false;
     this.#unmatch();
@@ -898,7 +1052,7 @@ export class PairHeights {
         view.placed = [...view.clicks];
         if (view.clicks.length === 4) {
           view.clicks = aroundBlock(view.clicks);
-          if (this.isPhone() && index === 0) this.#count(view);
+          if (this.isPhone() && index === 0 && !this.base) this.#count(view);
         }
       }
       this.refresh();
@@ -1015,11 +1169,14 @@ export class PairHeights {
 
     const folded = this.#gridDone && !this.setupOpen;
     $('pair-setup').hidden = folded;
+    $('pair-setup').classList.toggle('no-squares', Boolean(this.base));
+    $('pair-submit').textContent = this.base ? 'Try again' : 'Match grids';
     $('pair-ready').hidden = !folded;
     if (!folded) return;
     const unit = this.getUnit();
     const { columns, rows, square } = this.matched;
-    $('pair-ready').firstElementChild.textContent = `Grid matched: ${columns} × ${rows} squares of ${this.#squareText(square)}. `
+    $('pair-ready').firstElementChild.textContent = (this.base ? `Measured from the ${this.#zero}, ${this.base.size.map((side) => formatLength(side, unit)).join(' × ')}. `
+      : `Grid matched: ${columns} × ${rows} squares of ${this.#squareText(square)}. `)
       + (this.live ? '' : `The camera moved ${formatLength(distanceBetween(first.camera, second.camera), unit)}.`);
   }
 
@@ -1159,7 +1316,7 @@ export class PairHeights {
 
   async #match() {
     if (!this.#cornersDone) return this.refresh();
-    const square = parseLength($('pair-square').value, this.getUnit());
+    const square = this.#square;
     if (!square) return this.#message('Enter the size of one square, such as 1 in or 25.4 mm.', true);
     const { columns, rows } = this.#counts();
     if (!columns || !rows) return this.#message('Enter how many squares are inside your 4 clicks.', true);
@@ -1178,20 +1335,20 @@ export class PairHeights {
     if (error) return this.#message(error, true);
     if (live) {
       const [first] = this.views;
-      Object.assign(first, { clicks: onGrid(first.clicks, replies[0].camera, square), found: replies[0].corners });
+      Object.assign(first, { clicks: this.#corners(first.clicks, replies[0].camera, square), found: replies[0].corners });
       this.#gridMatched(square);
       first.camera = replies[0].camera; // The live camera is followed from now on.
       return this.refresh();
     }
-    this.views.forEach((view, index) => { view.clicks = onGrid(view.clicks, replies[index].camera, square); });
+    this.views.forEach((view, index) => { view.clicks = this.#corners(view.clicks, replies[index].camera, square); });
     this.#gridMatched(square);
     this.#useCameras(replies);
   }
 
   #gridMatched(square) {
-    this.#remember(square);
+    if (!this.base) this.#remember(square);
     this.setupOpen = false;
-    this.matched = { columns: null, rows: null, ...this.#counts(), square };
+    this.matched = { columns: null, rows: null, ...this.#counts(), square, size: this.base?.size ?? null };
   }
 
   #useCameras(replies) {
@@ -1220,7 +1377,9 @@ export class PairHeights {
   /** Find both cameras from the grid, with each focal length multiplied by change. */
   async #askGrids(square, change = 1) {
     const views = this.live ? this.views.slice(0, 1) : this.views;
-    const replies = await Promise.all(views.map((view) => this.#askGrid(view, { square, focal: view.focal * change, exact: true })));
+    const asked = this.base && await this.#askBase(views, views.map(({ clicks }) => clicks), change);
+    if (asked?.error) return { replies: [], error: asked.error };
+    const replies = asked?.replies ?? await Promise.all(views.map((view) => this.#askGrid(view, { square, focal: view.focal * change, exact: true })));
     const wrong = replies.findIndex(({ error: problem }) => problem);
     let error = wrong < 0 ? '' : `Picture ${wrong + 1}: ${replies[wrong].error}`;
     if (this.live) return { replies, error };
@@ -1240,7 +1399,7 @@ export class PairHeights {
     if (views[0].source !== views[1].source) {
       return this.#message('To calibrate, take both pictures with the same camera.', true);
     }
-    const square = parseLength($('pair-square').value, this.getUnit());
+    const square = this.#square;
     const { actual, pixels } = item;
     const run = {};
     this.run = run;
@@ -1295,8 +1454,12 @@ export class PairHeights {
     const top = this.#highest;
     $('pair-submit').disabled = !this.#cornersDone || this.#gridDone;
     this.#drawButtons();
-    for (const [index, { root, overlay, canvas }] of this.sides.entries()) {
+    for (const [index, { root, overlay, canvas, badge }] of this.sides.entries()) {
       root.classList.toggle('shown', index === this.shown);
+      const isLive = this.isLive(index);
+      badge.hidden = !isLive && !this.views[index];
+      badge.textContent = isLive ? 'Live camera' : `Picture ${index + 1}${index && this.peek ? ' saved' : ''}`;
+      badge.classList.toggle('live', isLive);
       if (index === 1 && this.live && !this.live.good) { // It shows another picture than the second view.
         overlay.replaceChildren();
         continue;

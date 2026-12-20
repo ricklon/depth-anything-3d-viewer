@@ -41,6 +41,10 @@
 .phone .pair-views { min-height: 0; }
 .phone .pair-view:not(.shown) { display: none; }
 .phone .pair-view > :is(canvas, svg) { height: calc(100% * var(--zoom, 1)); }
+.phone #base > :not(.sheet-head) { margin-block: 12px; }
+.phone #base-place :is(label, select) { width: 100%; }
+.phone #base-place label { display: grid; gap: 4px; }
+.phone #base > .go { width: 100%; min-height: 54px; }
 .phone #object-box { display: none; }
 .phone #object { padding: 14px; }
 /* The mat is marked before its squares can be counted. */

@@ -153,6 +153,15 @@
         <button class="cr-btn sm go" id="pair-submit" disabled>Match grids</button>
         <button class="cr-btn sm" id="pair-restart" type="button">Click corners again</button>
         </div>
+        <label id="pair-base-row">Zero level
+          <select id="pair-base">
+            <option value="mat">Mat or printed grid</option>
+            <option value="card">Bank card beside the objects</option>
+            <option value="letter">Letter paper beside the objects</option>
+            <option value="a4">A4 paper beside the objects</option>
+            <option value="other" hidden disabled>The rectangle you calibrated with</option>
+          </select>
+        </label>
         <p id="print-grid">No mat? <a href="/grid-card.pdf" target="_blank" rel="noopener">Print a grid</a> at 100%.</p>
         <p id="pair-message" role="status"></p>
         <div id="pair-legend" hidden>0 mm <span class="scale"></span> <span id="pair-highest"></span> <span id="pair-under"></span>
@@ -358,6 +367,13 @@
       <button id="install" class="cr-btn sm" type="button" hidden>Install as an app</button>
     </section>
     <section id="more-settings"><h3>Settings</h3></section>
+  </dialog>
+
+  <dialog id="base" class="sheet" aria-labelledby="base-title">
+    <div class="sheet-head"><h2 id="base-title">What is the zero level?</h2><button class="cr-btn sm quiet closes" type="button">Close</button></div>
+    <p>Heights are measured from something flat of known size. Without a mat, lay a card or a sheet of paper beside the objects, on the same surface, and keep all of it in both pictures.</p>
+    <div id="base-place"></div>
+    <button class="cr-btn go closes" type="button">Done</button>
   </dialog>
 
   <dialog id="results" class="sheet" aria-labelledby="results-title">

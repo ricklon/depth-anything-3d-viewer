@@ -113,10 +113,11 @@ const known = new ObjectCalibration({
   getUnit,
   lookThrough,
   shoot: () => ({ ...shoot(), depth: !phone.active && latest?.metric && latestSource === sourceName() ? latest : null }),
-  save({ canvas, source: name, depth }, reply) {
+  save({ canvas, source: name, depth }, reply, base) {
+    pair.useBase(base); // Someone who calibrates with a card has no mat at hand.
     if (!saveWithDepth(name, canvas, depth, reply)) pair.saveFocal(name, reply.focal, canvas, true);
     if (pair.active) pair.cameraIsSetUp();
-    else showStatus(`Calibrated ${name}. It can be used for Two pictures too.`);
+    else showStatus(`✓ Camera is ready: ${name} is calibrated. It can be used for Two pictures too.`, false, true);
   },
   useBox: () => measurements.chooseObject(true),
 });
@@ -182,8 +183,9 @@ function load3d() {
 
 // --- Messages ---------------------------------------------------------------
 
-function showStatus(text = '', isError = false) {
+function showStatus(text = '', isError = false, isDone = false) {
   $('status').textContent = text;
+  $('status').classList.toggle('done', isDone);
   $('status').classList.toggle('error', isError);
   if (isError) report(`Shown: ${text}`);
 }

@@ -93,6 +93,45 @@ def flat_picture(drawing, size, focal=609.0, tilt=35.0, turn=20.0, distance=0.2,
     return np.clip(picture + random.normal(0, 3, picture.shape), 0, 255).astype(np.uint8)
 
 
+CARD = (0.0856, 0.05398)
+BLOCKS = [(0.0, 0.09, 0.05, 0.03), (0.06, 0.1, 0.04, 0.012)]  # x, y, side and height, beside the card.
+
+
+def card_scene(slide=0.0, tilt=10.0, turn=5.0, height=0.36, focal=609.0, shape=(640, 480), seed=0, card=True):
+    """A bank card on a wooden table with two blocks beside it, and no mat. Returns the picture
+    and the pixels of the middle of each block's top."""
+    wide, high = shape
+    camera = np.array([[focal, 0, (wide - 1) / 2], [0, focal, (high - 1) / 2], [0, 0, 1]])
+    rotation = cv2.Rodrigues(np.array([np.radians(tilt), 0, 0]))[0]
+    rotation = rotation @ cv2.Rodrigues(np.array([0, 0, np.radians(turn)]))[0]
+    look = np.array([0.05, 0.07, 0])
+    move = np.array([0, 0, height]) - rotation @ (look + rotation.T @ [slide, 0, 0])
+    random = np.random.default_rng(7)
+    wood = cv2.resize(random.normal(90, 22, (300, 60)), (1200, 1200), interpolation=cv2.INTER_CUBIC)
+    layers = [(np.clip(wood, 0, 255).astype(np.uint8), (-0.5, -0.5), (1, 1), 0)]
+    if card:
+        layers.append((card_drawing(), (0, 0), CARD, 0))
+    for index, (x, y, side, top) in enumerate(BLOCKS):
+        speckle = np.random.default_rng(index).integers(20, 235, (24, 24), np.uint8)
+        layers.append((cv2.resize(speckle, (480, 480), interpolation=cv2.INTER_CUBIC), (x, y), (side, side), top))
+    finer = np.array([[2, 0, 0.5], [0, 2, 0.5], [0, 0, 1]])
+    picture = np.zeros((2 * high, 2 * wide))
+    for drawing, (x, y), (across, down), top in layers:
+        start = rotation @ [x, y, -top] + move
+        sides = rotation[:, 0] * across / drawing.shape[1], rotation[:, 1] * down / drawing.shape[0]
+        homography = finer @ camera @ np.c_[sides[0], sides[1], start]
+        seen = cv2.warpPerspective(drawing, homography, (2 * wide, 2 * high), flags=cv2.INTER_AREA)
+        inside = cv2.warpPerspective(np.full_like(drawing, 255), homography, (2 * wide, 2 * high)) / 255
+        picture = np.where(inside > 0, seen, 0) + picture * (1 - inside)
+    picture = cv2.resize(picture, shape, interpolation=cv2.INTER_AREA)
+    picture = cv2.GaussianBlur(picture, (0, 0), 0.7) + np.random.default_rng(seed).normal(0, 3, (high, wide))
+    places = []
+    for x, y, side, top in BLOCKS:
+        place = camera @ (rotation @ [x + side / 2, y + side / 2, -top] + move)
+        places.append(place[:2] / place[2])
+    return np.clip(picture, 0, 255).astype(np.uint8), np.array(places)
+
+
 def insert_height(x, y):
     """Metres above the mat of a shape like a shoe insert, 60 by 110 mm, with a raised rim."""
     from_middle = (x / 0.03) ** 2 + (y / 0.055) ** 2

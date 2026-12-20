@@ -124,7 +124,7 @@ def _sharpen_corners(gray: np.ndarray, corners: np.ndarray, reach: float) -> np.
     return crossings[:, :2] / crossings[:, 2:]
 
 
-def _outlines(gray: np.ndarray) -> list[np.ndarray]:
+def _outlines(gray: np.ndarray, share: float = MIN_SHARE) -> list[np.ndarray]:
     """Shapes with four sides, the largest first."""
     height, width = gray.shape
     scale = min(1.0, 800 / max(height, width))
@@ -138,7 +138,7 @@ def _outlines(gray: np.ndarray) -> list[np.ndarray]:
         for contour in cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[0]:
             hull = cv2.convexHull(contour)
             area = cv2.contourArea(hull)
-            if area < MIN_SHARE * small.size:
+            if area < share * small.size:
                 continue
             for loose in (0.02, 0.035, 0.05):
                 sides = cv2.approxPolyDP(hull, loose * cv2.arcLength(hull, True), True)[:, 0]

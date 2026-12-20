@@ -142,6 +142,13 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
 :is(.pair-view, .object-view) > :is(canvas, svg) { position: absolute; left: var(--x, 0px); top: var(--y, 0px); width: calc(100% * var(--zoom, 1)); height: calc((100% - 52px) * var(--zoom, 1)); }
 .object-view > :is(canvas, svg) { height: calc(100% * var(--zoom, 1)); }
 :is(.pair-view, .object-view) canvas { object-fit: contain; }
+/* Something was finished. */
+#status.done { background: var(--cr-go, #00801a); color: #fff; font-weight: 700; }
+#guide-title.done { color: var(--cr-go, #00801a); }
+.badge { position: absolute; left: 8px; top: 8px; padding: 4px 10px; border-radius: var(--cr-radius-sm); background: var(--dark); color: var(--on-dark); font-size: 14px; font-weight: 700; pointer-events: none; }
+.badge.live::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 50%; background: #f33; animation: live 1.2s ease-in-out infinite alternate; }
+@keyframes live { to { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .badge.live::before { animation: none; } }
 .whole { position: absolute; right: 8px; top: 8px; }
 @container (max-aspect-ratio: 1) { .pair-views { flex-direction: column; } }
 .pair-buttons { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; gap: 8px; align-items: center; justify-content: center; }
@@ -168,6 +175,7 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
 #pair-legend .scale { width: 120px; height: 12px; border: var(--rule); border-radius: 6px; background: linear-gradient(to right in hsl longer hue, hsl(240 100% 55%), hsl(0 100% 55%)); }
 #pair-under { min-width: 150px; font-weight: 600; }
 #pair-setup { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+#pair-setup.no-squares label { display: none; }
 #pair-ready { min-height: 0; color: var(--cr-mute); }
 #pair-ready button { min-height: 30px; }
 #pair-results { flex: none; max-height: 27%; overflow: auto; padding: 0 14px 8px; }

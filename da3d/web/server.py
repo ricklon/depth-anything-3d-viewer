@@ -29,6 +29,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import HTTPConnection
 
+from da3d.web.base import follow_base, measure_base
 from da3d.web.export import PARTS, SMOOTHING, export_scan
 from da3d.web.grid import MAX_SQUARES, GridError, measure_grid, suggest_count
 from da3d.web.known import find_sheet, measure_object, measure_sheet
@@ -145,6 +146,14 @@ def _parse_block(data: dict, picture: np.ndarray) -> tuple[np.ndarray, int, int]
     if not (1 <= columns <= MAX_SQUARES and 1 <= rows <= MAX_SQUARES):
         raise ValueError("Too many squares")
     return corners, columns, rows
+
+
+def _parse_size(values) -> list[float]:
+    """The two sides of a rectangle, in metres."""
+    size = [float(side) for side in values]
+    if len(size) != 2 or not all(0.001 <= side <= 100 for side in size):
+        raise ValueError("Not a size")
+    return size
 
 
 def _parse_export(body: bytes) -> dict:
@@ -434,6 +443,32 @@ def create_app(
         except GridError as error:
             return {"error": str(error)}
 
+    @app.post("/api/base")
+    async def post_base(request: Request) -> dict:
+        """Find the cameras of one or two pictures from a rectangle that replaces the mat."""
+        if not _same_origin(request):
+            raise HTTPException(403)
+        body = await _read_body(request, 3 * MAX_MESSAGE_BYTES)
+        try:
+            data = json.loads(body)
+            pictures = [_decode_frame(base64.b64decode(text)) for text in data["pictures"]]
+            focals = [float(focal) for focal in data["focals"]]
+            size, corners = _parse_size(data["size"]), data["corners"]
+            if not 1 <= len(pictures) <= 2 or not len(pictures) == len(focals) == len(corners):
+                raise ValueError("One or two pictures are needed")
+            if not all(50 <= focal <= 10000 for focal in focals):
+                raise ValueError("Not a focal length")
+            corners = [
+                None if around is None else _parse_pixels(around, 4, picture)
+                for around, picture in zip(corners, pictures)
+            ]
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            raise HTTPException(400, "Malformed base request") from error
+        try:
+            return {"replies": await run_in_threadpool(measure_base, pictures, size, focals, corners)}
+        except GridError as error:
+            return {"error": str(error)}
+
     @app.post("/api/live")
     async def post_live(request: Request) -> dict:
         """Find the live camera from the mat, and points of the first picture in its picture."""
@@ -448,11 +483,14 @@ def create_app(
             if not 0 < square <= 10 or not 50 <= focal <= 10000:
                 raise ValueError("Not a square or focal length")
             view = View.from_dict(data["camera"])
+            size = _parse_size(data["size"]) if data.get("size") else None
             if len(data["points"]) > MAX_TRACKED:
                 raise ValueError("Too many points")
             points = _parse_pixels(data["points"], len(data["points"]), known)
         except (ValueError, TypeError, KeyError, OverflowError, AttributeError) as error:
             raise HTTPException(400, "Malformed live request") from error
+        if size:
+            return await run_in_threadpool(follow_base, known, block[0], size, focal, view, points, picture)
         return await run_in_threadpool(follow, known, *block, square, focal, view, points, picture)
 
     @app.post("/api/match")

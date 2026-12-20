@@ -9,20 +9,23 @@ const key = (label, act = '') => ({ label, act });
  */
 export function nextStep(state) {
   const step = (number, title, text, main, side = null) => ({ number, title, text, main, side });
-  const { first, second, live, running, marked } = state;
+  const { first, second, live, running, marked, base } = state; // base is what replaces the mat, such as 'card', or ''.
+  const zero = base || 'mat';
 
-  if (state.locating) return step(2, 'Find the mat', 'Looking for the mat…', key('Looking…'), key('Start again', 'again'));
+  if (state.locating) return step(2, `Find the ${zero}`, 'Looking for the mat…', key('Looking…'), key('Start again', 'again'));
   if (!first) {
     if (!running) {
       return step(1, 'Start the camera', state.known
-        ? 'Put the objects on the mat, with bare squares around them.'
+        ? (base ? `Lay the ${base} flat beside the objects, on the same surface.` : 'Put the objects on the mat, with bare squares around them.')
         : 'Your browser will ask to use the camera. Choose Allow.', key('Start camera', 'start'));
     }
+    if (!state.known && base) return step(null, 'Set up this camera', `Use the ${base} for this too. The page finds it by itself.`, key(`Set up with the ${base}`, 'object'), key('Use a mat', 'base'));
     if (!state.known) {
       return step(null, 'Set up this camera', 'Show only the mat, from a low angle: the far squares should look much smaller than the near ones.',
         key('Take setup picture', 'take'), key('Use a card', 'object'));
     }
-    return step(1, 'Take picture 1', 'Hold the phone over the objects, with bare squares in view.', key('Take picture 1', 'take'));
+    return step(1, state.justSetUp ? 'Camera is ready ✓' : 'Take picture 1', base ? `Lay the ${base} flat beside the objects. Hold the phone above, with all of the ${base} near the middle.`
+      : 'Hold the phone over the objects, with bare squares in view.', key('Take picture 1', 'take'), base ? key('Use a mat', 'base') : key('No mat?', 'base'));
   }
 
   if (!state.gridDone) {
@@ -30,10 +33,15 @@ export function nextStep(state) {
     const index = live || state.setup || marked[0] < 4 ? 0 : 1;
     const count = marked[index];
     if (count < 4 && (index === 0 || second)) {
-      const text = count ? 'Now the other corners of the same block.'
+      const text = base ? `${count ? 'Now its other corners.' : `The ${base} was not found. Touch its 4 corners, or start again with all of it in view.`}`
+        : count ? 'Now the other corners of the same block.'
         : index ? 'Mark the same block as in picture 1, starting at the same corner.'
           : 'Touch a corner of a block of bare squares. Drag to aim, then lift. Pinch to zoom in.';
-      return step(number, 'Mark the mat', text, key(`${count} of 4 corners`), count ? key('Undo', 'undo') : key('Start again', 'again'));
+      return step(number, `Mark the ${zero}`, text, key(`${count} of 4 corners`),
+        count ? key('Undo', 'undo') : state.setup || base ? key('Start again', 'again') : key('No mat?', 'base'));
+    }
+    if (base && (live || second)) {
+      return step(number, `Find the ${base}`, 'Do the marks fit its corners?', key(state.matching ? 'Looking…' : 'Try again', state.matching ? '' : 'match'), key('Undo', 'undo'));
     }
     if (live || state.setup || second) {
       return step(number, 'Check the squares', 'How many squares are inside the block, and how big is one?',
@@ -68,6 +76,7 @@ export function nextStep(state) {
     return step(3, 'Slide sideways', 'Keep the mat in view. Do not touch the objects.',
       key('Keep this picture', second ? 'keep' : ''), results ?? key('Start again', 'again'));
   }
+  if (state.peek) return step(4, 'Picture 2 saved', 'Next, measure on picture 1.', key('Show picture 1', 'first'));
   const text = state.notice || (state.mode === 'hand' ? 'Touch any spot, then find it in picture 2.'
     : state.finding ? `${state.captured ? 'Got it. ' : ''}Looking for points to measure…`
       : state.scan ? `Scanned: ${state.scan}. Touch it to read a height.`
