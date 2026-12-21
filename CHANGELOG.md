@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser UI: Calibrate from object, beside Calibrate from grid. It finds a bank card, a sheet of paper or the printed grid sheet by itself
 - Browser UI: the printed grid is recognised without marking its corners, also the first time
 - Browser UI: measure from two pictures without a mat, with a bank card or a sheet of paper beside the objects as the zero level
+- Browser UI: advice in large letters while you slide to picture 2, such as when the phone is turned or the card leaves the picture
+- Browser UI: a finger gets the nearest point that can be measured
 - Browser UI: pinch to zoom the pictures on a phone, to place points exactly
 - Browser UI: calibrate from a grid such as a cutting mat, measure height above a surface, and use inches or mm
 - Browser UI: measure heights above a grid from two pictures, without the depth model
@@ -44,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Better default depth scaling (0.5 instead of 100.0) with new scaling system
 
 ### Fixed
+- Browser UI: a 3D photo on a phone no longer stops a live view on the computer; the computer says that a phone is waiting
 - Browser UI: it is clear when a camera has been calibrated and is ready
 - Browser UI: Two pictures says which picture is the live camera, keeps its video moving, and shows picture 2 on a phone when it is saved
 - Browser UI: a camera calibrated from an object of known size and distance is accepted for Two pictures

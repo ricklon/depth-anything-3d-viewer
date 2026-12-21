@@ -47,6 +47,8 @@ INPUT_SIZES = (280, 392, 518)
 MAX_OUTLINE = 5000
 MAX_TRACKED = 40  # Points followed in a live picture; more would make it lag.
 CLOSE_REPLACED = 4001
+CLOSE_BUSY = 4002
+STALLED = 10  # Seconds without a frame, after which a live view no longer keeps photos out.
 CLOSE_FORBIDDEN = 4003
 
 SECURITY_HEADERS = {
@@ -321,6 +323,7 @@ def create_app(
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts, www_redirect=False)
     service = DepthService(load_estimator)
     active: WebSocket | None = None
+    live_until = 0.0  # Until when the active page counts as a live view.
     scanning = asyncio.Lock()
     made: bytes | None = None  # The last lithophane, kept until the app stops.
 
@@ -581,15 +584,25 @@ def create_app(
         })
 
     @app.websocket("/ws")
-    async def depth_socket(websocket: WebSocket) -> None:
-        nonlocal active
+    async def depth_socket(websocket: WebSocket, photo: bool = False) -> None:
+        """photo is for a page that wants the depth of one picture. It does not stop a live view."""
+        nonlocal active, live_until
         await websocket.accept()
         if not _same_origin(websocket):
             await websocket.close(CLOSE_FORBIDDEN)
             return
 
+        if photo and active is not None and time.monotonic() < live_until:
+            await websocket.close(CLOSE_BUSY)
+            try:  # So that whoever is at the computer knows why.
+                await active.send_json({"type": "waiting"})
+            except (RuntimeError, WebSocketDisconnect):
+                pass
+            return
+
         # The model keeps a history of one video, so only one page can use it.
         previous, active = active, websocket
+        live_until = 0.0 if photo else time.monotonic() + STALLED
         if previous is not None:
             try:
                 await previous.close(CLOSE_REPLACED)
@@ -602,6 +615,8 @@ def create_app(
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect" or active is not websocket:
                     break
+                if not photo:
+                    live_until = float("inf")  # Loading a model can take long.
                 try:
                     if message.get("text") is not None:
                         metric, input_size = _parse_start(message["text"])
@@ -621,6 +636,9 @@ def create_app(
                     await websocket.send_json({"type": "error", "message": str(error)})
                 except Exception as error:
                     await websocket.send_json({"type": "error", "message": str(error)})
+                finally:
+                    if active is websocket and not photo:
+                        live_until = time.monotonic() + STALLED
         except (WebSocketDisconnect, RuntimeError):
             pass  # The page closed while a reply was on its way.
         finally:

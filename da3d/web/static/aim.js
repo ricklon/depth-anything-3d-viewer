@@ -123,4 +123,4 @@ export function showLoupe(picture, [x, y], event) {
   loupe.style.top = `${Math.max(0, top)}px`;
 }
 
-export const hideLoupe = () => { $('loupe').hidden = true; };
+export const hideLoupe = () => { $('loupe').hidden = true; $('loupe').classList.remove('snapped'); };

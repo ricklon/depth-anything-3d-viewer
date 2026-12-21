@@ -149,6 +149,9 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
 .badge.live::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 50%; background: #f33; animation: live 1.2s ease-in-out infinite alternate; }
 @keyframes live { to { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .badge.live::before { animation: none; } }
+.coach { position: absolute; left: 50%; bottom: 14px; z-index: 1; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 10px 16px; border: var(--cr-edge); border-radius: var(--cr-radius-sm); background: var(--cr-key); color: var(--cr-key-ink); font-size: 18px; font-weight: 700; text-align: center; pointer-events: none; }
+body:not(.phone) .pair-view .coach { bottom: 62px; }
+#loupe.snapped { border-color: var(--cr-console-ok); box-shadow: 0 0 0 3px var(--cr-console-ok); }
 .whole { position: absolute; right: 8px; top: 8px; }
 @container (max-aspect-ratio: 1) { .pair-views { flex-direction: column; } }
 .pair-buttons { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; gap: 8px; align-items: center; justify-content: center; }

@@ -16,7 +16,7 @@ from web_fakes import INFO, FakeEstimator, grid_picture  # noqa: E402
 from da3d.estimators import DepthPrediction, DepthSemantics  # noqa: E402
 from da3d.web import server  # noqa: E402
 from da3d.web.protocol import FLAG_METRIC, HEADER, encode_depth  # noqa: E402
-from da3d.web.server import CLOSE_FORBIDDEN, CLOSE_REPLACED, create_app, host_name  # noqa: E402
+from da3d.web.server import CLOSE_BUSY, CLOSE_FORBIDDEN, CLOSE_REPLACED, create_app, host_name  # noqa: E402
 
 
 @pytest.fixture
@@ -172,6 +172,25 @@ def test_newest_page_takes_over(client):
                 first.receive_json()
             assert closed.value.code == CLOSE_REPLACED
             assert start(second) == {"type": "ready"}
+
+
+def test_a_photo_does_not_stop_a_live_view(client, monkeypatch):
+    with connect(client) as live:
+        start(live)
+        with client.websocket_connect("ws://localhost/ws?photo=1") as photo:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                photo.receive_json()
+            assert closed.value.code == CLOSE_BUSY
+        assert live.receive_json() == {"type": "waiting"}
+        assert start(live) == {"type": "ready"}  # It carries on.
+        monkeypatch.setattr(server, "STALLED", 0)
+        start(live)  # A live view that stopped sending does not keep photos out.
+        with client.websocket_connect("ws://localhost/ws?photo=1") as photo:
+            assert start(photo) == {"type": "ready"}
+            with client.websocket_connect("ws://localhost/ws?photo=1") as another:
+                assert start(another) == {"type": "ready"}
+            with connect(client) as again:
+                assert start(again) == {"type": "ready"}
 
 
 def grid_request(client, picture, corners, headers=None, **changes):

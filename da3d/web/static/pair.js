@@ -1,5 +1,6 @@
 // Measure heights above a grid from two pictures, without using the depth model.
 import { Zoom, aim, hideLoupe, isFinger, showLoupe } from './aim.js';
+import { coach, nearEdge } from './coach.js';
 import { readExample, writeExample } from './example.js';
 import { nextStep } from './guide.js';
 import { toCsv } from './measure.js';
@@ -14,6 +15,8 @@ const MAX_MISMATCH = 4; // Pixels; clicks that disagree by more are probably dif
 const MIN_KNOWN_HEIGHT = 0.02; // Metres; a click error on anything lower would spoil the focal length.
 const MAX_FOCAL_CHANGE = 1.25;
 const SPOT_REACH = 6; // Pixels from a click to a coloured point.
+const FINGER_REACH = 10; // The same for a finger, on the screen, so that zooming in makes it exact.
+const FAR_REACH = 26; // For a finger on a place where nothing can be measured.
 const CLOSE_REACH = 8; // Pixels from the first traced point that finish the outline.
 const PEEK = 1800; // Milliseconds that a phone shows a new picture 2, before going on with picture 1.
 const SAVE_DELAY = 300; // Milliseconds, so that typing does not save every letter.
@@ -72,7 +75,7 @@ const wait = (milliseconds) => new Promise((resolve) => { setTimeout(resolve, mi
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /** The item seen closest to a pixel of the first picture, within reach of a click. */
-const closest = (items, at) => items.filter(({ pixels }) => apart(pixels[0], at) <= SPOT_REACH)
+const closest = (items, at, reach = SPOT_REACH) => items.filter(({ pixels }) => apart(pixels[0], at) <= reach)
   .sort((a, b) => apart(a.pixels[0], at) - apart(b.pixels[0], at))[0];
 
 /** Put corners in order around their block, clockwise from the first one clicked. */
@@ -149,6 +152,11 @@ export class PairHeights {
       side.badge = document.createElement('span');
       side.badge.className = 'badge';
       root.append(side.badge);
+      side.coach = document.createElement('p');
+      side.coach.className = 'coach';
+      side.coach.setAttribute('role', 'status');
+      side.coach.hidden = true;
+      root.append(side.coach);
       side.zoom = new Zoom(root, side.overlay, () => this.#draw());
       aim(side.overlay, {
         zoom: side.zoom,
@@ -785,6 +793,7 @@ export class PairHeights {
     const was = live.position;
     live.position = grid?.camera.position;
     live.good = false;
+    live.coach = '';
     if (!reply) {
       live.hint = 'Not following the camera.';
       this.#message('Could not follow the camera. Check that “da3d ui” is running; restart it if it was updated.', true);
@@ -798,6 +807,12 @@ export class PairHeights {
       const steady = was && Math.hypot(...was.map((value, axis) => value - live.position[axis])) < STEADY;
       live.good = Boolean(steady && spots);
       live.hint = `${far} of ${goal}. ${!spots ? 'Slide further.' : live.moved > TOO_FAR ? 'Come back a little.' : steady ? 'Measuring.' : 'Hold still.'}`;
+    }
+    if (reply) {
+      if (grid && this.base) live.edge = nearEdge(grid.corners, picture.canvas);
+      live.coach = coach({ first: first.camera, now: grid?.camera, moved: live.moved, thing: this.#zero, edge: live.edge })
+        || (grid && live.moved >= 1 && live.moved <= TOO_FAR && !live.good ? 'Now hold still.' : '');
+      if (!grid && live.coach) live.hint = this.#words('Cannot see the grid.');
     }
     live.steady = live.good && live.moved >= 1 && live.moved <= TOO_FAR ? live.steady + 1 : 0;
     if (!live.good) return this.#draw();
@@ -1060,10 +1075,10 @@ export class PairHeights {
       return;
     }
     if (this.mode === 'distance' && index === 0 && !this.pending && !event.shiftKey) {
-      const point = closest(this.points, at);
+      const point = closest(this.points, at, this.#reach(event));
       if (point) return this.#end(point);
     } else if (this.mode === 'pick' || this.mode === 'trace') return index ? this.#message('Choose the object in picture 1.', true) : this.#choose(at);
-    if (index === 0) return event.shiftKey || this.mode === 'hand' ? this.#matchByHand(at) : this.#measure(at);
+    if (index === 0) return event.shiftKey || this.mode === 'hand' ? this.#matchByHand(at) : this.#measure(at, this.#reach(event), isFinger(event) ? this.#reach(event, FAR_REACH) : 0);
     if (!this.pending) return this.#message('Click the point in picture 1 first.', true);
     if (this.live && !this.live.good) return this.#message('Hold the camera still, then click.', true);
     const result = triangulate(this.views[0].camera, this.pending, view.camera, at);
@@ -1243,14 +1258,24 @@ export class PairHeights {
     return (await response.json()).spots;
   }
 
-  async #measure(at) {
+  /** How far from a touch or click a point may be, in pixels of the first picture. */
+  #reach(event, reach = FINGER_REACH) {
+    return isFinger(event) ? Math.max(2, reach / this.sides[0].overlay.getScreenCTM().a) : SPOT_REACH;
+  }
+
+  /** The points that were matched already. */
+  get #known() {
+    return [...this.spots, ...this.points.filter(({ from }) => !from)];
+  }
+
+  /** reach is for points that are matched already. far is for them too, if nothing can be matched at this place. */
+  async #measure(at, reach, far) {
     const run = {};
     this.run = run;
     this.notice = '';
     const plain = this.pending === this.plain ? this.pending : null;
     this.pending = null;
-    const measured = this.points.filter(({ from }) => !from);
-    let spot = closest([...this.spots, ...measured], at);
+    let spot = closest(this.#known, at, reach);
     const views = [...this.views]; // The live one may change during the search.
     try {
       spot ??= (await this.#findSpots(at, views))[0];
@@ -1259,6 +1284,8 @@ export class PairHeights {
       return;
     }
     if (this.run !== run) return;
+    const isNear = !spot && !plain && !(this.scan && readScan(this.scan, at));
+    if (isNear) spot = closest(this.#known, at, far);
     const result = spot && triangulate(views[0].camera, spot.pixels[0], views[1].camera, spot.pixels[1]);
     if (result) {
       const item = this.#add(spot.pixels, result);
@@ -1266,7 +1293,12 @@ export class PairHeights {
         const { pixels, ...level } = this.#level(plain, item);
         return this.#end(this.#add(pixels, level));
       }
-      return this.#end(item);
+      this.#end(item);
+      if (isNear && this.mode !== 'distance') {
+        this.notice = `The nearest point that can be measured: ${formatSigned(item.point[2], this.getUnit())}. Zoom in to choose another.`;
+        this.refresh();
+      }
+      return;
     }
     const here = this.scan && readScan(this.scan, at);
     if (here) { // Plain, but the scan knows how high it is.
@@ -1454,12 +1486,15 @@ export class PairHeights {
     const top = this.#highest;
     $('pair-submit').disabled = !this.#cornersDone || this.#gridDone;
     this.#drawButtons();
-    for (const [index, { root, overlay, canvas, badge }] of this.sides.entries()) {
+    for (const [index, { root, overlay, canvas, badge, coach: advice }] of this.sides.entries()) {
       root.classList.toggle('shown', index === this.shown);
       const isLive = this.isLive(index);
       badge.hidden = !isLive && !this.views[index];
       badge.textContent = isLive ? 'Live camera' : `Picture ${index + 1}${index && this.peek ? ' saved' : ''}`;
       badge.classList.toggle('live', isLive);
+      const tip = index === 1 && this.live?.coach || '';
+      advice.hidden = !tip;
+      if (advice.textContent !== tip) advice.textContent = tip; // Or it would be read aloud again.
       if (index === 1 && this.live && !this.live.good) { // It shows another picture than the second view.
         overlay.replaceChildren();
         continue;
@@ -1564,7 +1599,11 @@ export class PairHeights {
       .sort((a, b) => apart(a.pixels[index], at) - apart(b.pixels[index], at))[0]);
     // It would cover the map, unless a finger does already.
     if (!at || (this.scan && !this.mode && !this.pending && !isFinger(event))) return hideLoupe();
-    showLoupe(this.sides[index].canvas, at, event);
+    // Show which point a finger will get.
+    const snaps = index === 0 && isFinger(event) && this.#ready && ['', 'distance'].includes(this.mode);
+    const spot = snaps && closest(this.mode === 'distance' && closest(this.points, at, this.#reach(event)) ? this.points : this.#known, at, this.#reach(event));
+    showLoupe(this.sides[index].canvas, spot ? spot.pixels[0] : at, event);
+    $('loupe').classList.toggle('snapped', Boolean(spot));
   }
 
   /** One line of the results. Anything with an item can be named and compared with a hand measurement. */

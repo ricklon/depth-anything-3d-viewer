@@ -664,8 +664,81 @@ def test_a_3d_photo_turns_the_camera_off_and_can_be_turned(phone, monkeypatch):
     expect(main).to_have_text("Start camera")
 
 
+def test_a_photo_waits_for_the_big_screen(phone, browser, url):  # noqa: F811
+    screen = browser.new_page()
+    screen.goto(url)
+    screen.select_option("#source", "pattern")
+    screen.click("#start")
+    expect(screen.locator("#stats")).to_contain_text("fps")
+    main, status = phone.locator("#bar-main"), phone.locator("#status")
+    phone.locator("#phone-tabs").get_by_role("button", name="3D photo").tap()
+    main.tap()
+    expect(status).to_contain_text("The computer is showing live 3D", timeout=15000)
+    expect(main).to_have_text("Take 3D photo")
+    main.tap()
+    expect(main).to_have_text("Try again", timeout=15000)
+    expect(status).to_contain_text("The computer is showing live 3D")
+    assert "fps" in screen.locator("#stats").text_content()
+    expect(screen.locator("#status")).to_have_text("A phone wants to take a 3D photo. Press Stop to let it.")
+    expect(screen.locator("#stop")).to_be_enabled()
+    screen.click("#stop")
+    main.tap()
+    expect(main).to_have_text("New 3D photo", timeout=15000)  # The same picture, not a new one.
+    screen.close()
+
+
+def test_advice_for_sliding(phone):
+    say = """async ([position, turn, moved, thing, edge]) => {
+        const { coach } = await import('/coach.js');
+        const [c, s] = [Math.cos(turn * Math.PI / 180), Math.sin(turn * Math.PI / 180)];
+        const look = (rotation, at) => ({ rotation, position: at });
+        const first = look([[1, 0, 0], [0, -1, 0], [0, 0, -1]], [0, 0, 0.4]);
+        return coach({ first, now: position && look([[c, 0, s], [0, -1, 0], [s, 0, -c]], position), moved, thing, edge });
+    }"""
+    for case, words in [
+        (([0.03, 0, 0.4], 5, 0.4, "card", ""), ""),
+        (([0.01, 0, 0.4], 25, 0.1, "card", ""), "Do not turn"),
+        (([0.12, 0, 0.4], 20, 0.9, "", ""), ""),  # It still aims at the objects.
+        (([0.02, 0, 0.5], 0, 0.9, "", ""), "not up"),
+        (([0.02, 0, 0.3], 0, 0.9, "", ""), "not down"),
+        (([0.03, 0, 0.4], 25, 0.4, "card", "left"), "almost out of the picture (left)"),
+        (([0.09, 0, 0.4], 25, 1.1, "card", "left"), ""),  # Far enough, so it is too late for advice.
+        ((None, 0, 0.4, "card", "right"), "left the picture (right)"),
+        ((None, 0, 0.4, "", ""), ""),
+    ]:
+        said = phone.evaluate(say, list(case))
+        assert words in said if words else said == "", case
+    edge = "async (corners) => (await import('/coach.js')).nearEdge(corners, { width: 480, height: 640 })"
+    assert phone.evaluate(edge, [[100, 100], [200, 100], [200, 200], [100, 200]]) == ""
+    assert phone.evaluate(edge, [[8, 100], [100, 100], [100, 200], [8, 200]]) == "left"
+    assert phone.evaluate(edge, [[100, 500], [200, 500], [200, 630], [100, 630]]) == "bottom"
+
+
+def test_a_finger_gets_the_nearest_point(phone, tmp_path):
+    from test_web_browser import save_speckled_example
+
+    finger = Finger(phone)
+    save_speckled_example(tmp_path)
+    phone.set_input_files("#pair-file", tmp_path / "example.json")
+    expect(phone.locator("#bar-main")).to_have_text("Scan object", timeout=20000)
+    expect(phone.locator(".pair-view.shown .spot").first).to_be_visible(timeout=20000)
+    dots = phone.locator(".pair-view.shown .spot").evaluate_all("(all) => all.map((dot) => [+dot.getAttribute('cx') - 0.5, +dot.getAttribute('cy') - 0.5])")
+    # One without close neighbours, missed by a little.
+    far = lambda dot: min(np.hypot(dot[0] - other[0], dot[1] - other[1]) for other in dots if other != dot)  # noqa: E731
+    dot = max((dot for dot in dots if 80 < dot[0] < 400 and 120 < dot[1] < 260), key=far)
+    x, y = finger.at(dot)
+    finger.send("touchStart", (x + 6, y))
+    expect(phone.locator("#loupe.snapped")).to_be_visible()
+    finger.send("touchEnd")
+    rows = phone.locator("#pair-rows-body tr")
+    expect(rows).to_have_count(1)
+    d = phone.locator(".pair-view.shown path.point").first.get_attribute("d")
+    at = [float(value) for value in re.findall(r"M([\d.]+) ([\d.]+)v", d)[0]]
+    assert at[0] == pytest.approx(dot[0] + 0.5, abs=0.1)
+
+
 def test_a_photo_survives_a_lost_connection(phone):
-    phone.route_web_socket("**/ws", lambda socket: socket.close())
+    phone.route_web_socket("**/ws?photo=1", lambda socket: socket.close())
     main = phone.locator("#bar-main")
     phone.locator("#pair-close").tap()
     main.tap()
@@ -674,7 +747,7 @@ def test_a_photo_survives_a_lost_connection(phone):
     expect(main).to_have_text("Try again", timeout=15000)
     expect(phone.locator("#status")).to_contain_text("Lost the connection")
     expect(phone.locator("#camera-view")).to_be_visible()
-    phone.route_web_socket("**/ws", lambda socket: socket.connect_to_server())
+    phone.route_web_socket("**/ws?photo=1", lambda socket: socket.connect_to_server())
     main.tap()
     expect(main).to_have_text("New 3D photo", timeout=15000)
 
