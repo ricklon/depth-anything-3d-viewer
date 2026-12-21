@@ -343,14 +343,15 @@ def measures_beside_a_card(phone, folder):
     expect(phone.locator("#pair-message")).to_contain_text("Keep the card in view")
     badge, tabs = phone.locator(".pair-view.shown .badge"), phone.locator("#guide-pictures button")
     expect(badge).to_have_text("Live camera")
-    expect(tabs.nth(1)).to_have_text("Live")
+    expect(phone.locator("#guide-pictures")).to_be_hidden()
     fits(phone)
     camera(phone, folder / "second", second)
     expect(title).to_have_text("Picture 2 saved", timeout=30000)
     expect(badge).to_have_text("Picture 2 saved")
     expect(tabs.nth(1)).to_have_attribute("aria-pressed", "true")
     expect(badge).to_have_text("Picture 1")  # By itself, after a moment.
-    expect(tabs.nth(1)).to_have_text("2")
+    expect(phone.locator("#guide-pictures")).to_be_visible()
+    expect(phone.locator("#pair-message")).to_contain_text("Picture 2 is only for checking", timeout=30000)
     expect(title).to_have_text("Measure", timeout=30000)
     expect(phone.locator("body")).not_to_contain_text("Match the mat")
     for count, place in enumerate(places, 1):
@@ -628,8 +629,9 @@ def test_a_3d_photo_turns_the_camera_off_and_can_be_turned(phone, monkeypatch):
             navigator.mediaDevices.getUserMedia = async (wanted) => (window.stream = await open(wanted));
         }"""
     )
-    sent, infer = [], server.DepthService.infer
-    monkeypatch.setattr(server.DepthService, "infer", lambda *args: (sent.append(1), infer(*args))[1])
+    sent, infer = [], server.DepthService.infer_photo
+    monkeypatch.setattr(server.DepthService, "infer_photo", lambda *args: (sent.append(1), infer(*args))[1])
+    monkeypatch.setattr(server.DepthService, "infer", lambda *args: pytest.fail("A photo is not a video."))
     main, status = phone.locator("#bar-main"), phone.locator("#status")
     phone.locator("#phone-tabs").get_by_role("button", name="3D photo").tap()
     main.tap()
@@ -664,26 +666,21 @@ def test_a_3d_photo_turns_the_camera_off_and_can_be_turned(phone, monkeypatch):
     expect(main).to_have_text("Start camera")
 
 
-def test_a_photo_waits_for_the_big_screen(phone, browser, url):  # noqa: F811
+def test_a_photo_while_the_computer_shows_live_3d(phone, browser, url):  # noqa: F811
     screen = browser.new_page()
     screen.goto(url)
     screen.select_option("#source", "pattern")
     screen.click("#start")
     expect(screen.locator("#stats")).to_contain_text("fps")
-    main, status = phone.locator("#bar-main"), phone.locator("#status")
+    main = phone.locator("#bar-main")
     phone.locator("#phone-tabs").get_by_role("button", name="3D photo").tap()
     main.tap()
-    expect(status).to_contain_text("The computer is showing live 3D", timeout=15000)
-    expect(main).to_have_text("Take 3D photo")
+    expect(main).to_have_text("Take 3D photo", timeout=15000)
     main.tap()
-    expect(main).to_have_text("Try again", timeout=15000)
-    expect(status).to_contain_text("The computer is showing live 3D")
-    assert "fps" in screen.locator("#stats").text_content()
-    expect(screen.locator("#status")).to_have_text("A phone wants to take a 3D photo. Press Stop to let it.")
-    expect(screen.locator("#stop")).to_be_enabled()
-    screen.click("#stop")
-    main.tap()
-    expect(main).to_have_text("New 3D photo", timeout=15000)  # The same picture, not a new one.
+    expect(main).to_have_text("New 3D photo", timeout=15000)
+    frames = screen.locator("#stats").text_content()
+    expect(screen.locator("#stats")).not_to_have_text(frames)  # Still going.
+    expect(screen.locator("#status")).to_be_empty()
     screen.close()
 
 

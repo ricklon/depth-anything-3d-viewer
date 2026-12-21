@@ -46,7 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Better default depth scaling (0.5 instead of 100.0) with new scaling system
 
 ### Fixed
-- Browser UI: a 3D photo on a phone no longer stops a live view on the computer; the computer says that a phone is waiting
+- Browser UI: 3D photos on phones work while the computer shows live 3D, with a model of their own
+- Browser UI: on a phone, the picture 1 and 2 buttons appear only once both pictures are taken
+- Browser UI: corners of a card that are touched by hand may be a little off, and rounded
 - Browser UI: it is clear when a camera has been calibrated and is ready
 - Browser UI: Two pictures says which picture is the live camera, keeps its video moving, and shows picture 2 on a phone when it is saved
 - Browser UI: a camera calibrated from an object of known size and distance is accepted for Two pictures

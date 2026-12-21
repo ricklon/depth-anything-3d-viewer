@@ -16,7 +16,7 @@ from web_fakes import INFO, FakeEstimator, grid_picture  # noqa: E402
 from da3d.estimators import DepthPrediction, DepthSemantics  # noqa: E402
 from da3d.web import server  # noqa: E402
 from da3d.web.protocol import FLAG_METRIC, HEADER, encode_depth  # noqa: E402
-from da3d.web.server import CLOSE_BUSY, CLOSE_FORBIDDEN, CLOSE_REPLACED, create_app, host_name  # noqa: E402
+from da3d.web.server import CLOSE_FORBIDDEN, CLOSE_REPLACED, create_app, host_name  # noqa: E402
 
 
 @pytest.fixture
@@ -174,23 +174,24 @@ def test_newest_page_takes_over(client):
             assert start(second) == {"type": "ready"}
 
 
-def test_a_photo_does_not_stop_a_live_view(client, monkeypatch):
+def test_photos_and_a_live_view_share_the_computer(client, loaded):
+    photo_at = "ws://localhost/ws?photo=1"
     with connect(client) as live:
         start(live)
-        with client.websocket_connect("ws://localhost/ws?photo=1") as photo:
-            with pytest.raises(WebSocketDisconnect) as closed:
-                photo.receive_json()
-            assert closed.value.code == CLOSE_BUSY
-        assert live.receive_json() == {"type": "waiting"}
-        assert start(live) == {"type": "ready"}  # It carries on.
-        monkeypatch.setattr(server, "STALLED", 0)
-        start(live)  # A live view that stopped sending does not keep photos out.
-        with client.websocket_connect("ws://localhost/ws?photo=1") as photo:
-            assert start(photo) == {"type": "ready"}
-            with client.websocket_connect("ws://localhost/ws?photo=1") as another:
-                assert start(another) == {"type": "ready"}
-            with connect(client) as again:
-                assert start(again) == {"type": "ready"}
+        live.send_bytes(jpeg())
+        assert decode(live.receive_bytes())[2] == 0
+        with client.websocket_connect(photo_at) as photo, client.websocket_connect(photo_at) as another:
+            for socket in (photo, another):
+                assert start(socket, input_size=280) == {"type": "ready"}
+                socket.send_bytes(jpeg())
+                assert decode(socket.receive_bytes())[0].shape == (48, 64)
+            assert start(another, metric=True) == {"type": "ready"}  # The other kind of model.
+            another.send_bytes(jpeg())
+            assert decode(another.receive_bytes())[1]
+        live.send_bytes(jpeg())  # Its video goes on, and was not started again.
+        assert decode(live.receive_bytes())[2] == 1
+        assert loaded[0].resets == 1 and loaded[0].input_size == 518
+    assert len(loaded) == 3  # The live one, then one for each kind of photo.
 
 
 def grid_request(client, picture, corners, headers=None, **changes):

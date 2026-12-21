@@ -15,10 +15,6 @@ import { formatLength } from './units.js';
 
 const $ = (id) => document.getElementById(id);
 const CLOSE_REPLACED = 4001;
-const CLOSE_BUSY = 4002;
-const BUSY = 'The computer is showing live 3D. Press Stop on the computer’s page, then try again here.';
-const WAITING = 'A phone wants to take a 3D photo. Press Stop to let it.';
-const WAITING_SHOWN = 20000; // Milliseconds.
 const query = new URLSearchParams(location.search);
 
 const source = new FrameSource();
@@ -337,10 +333,9 @@ function connect(session) {
     if (isOld()) return;
     if (isFinder() && !session.shot?.still) {
       session.socket = null; // It is opened again for the photo.
-      if (event.code === CLOSE_BUSY) showStatus(BUSY, true);
       return;
     }
-    fail(event.code === CLOSE_BUSY ? BUSY : event.code === CLOSE_REPLACED
+    fail(event.code === CLOSE_REPLACED
       ? 'Stopped because the viewer was started in another tab.'
       : 'Lost the connection. Check that “da3d ui” is still running, then press Start.');
   };
@@ -349,11 +344,6 @@ function connect(session) {
     if (typeof event.data === 'string') {
       const message = JSON.parse(event.data);
       if (message.type === 'error') return fail(message.message);
-      if (message.type === 'waiting') { // A frame is still on its way, so send nothing more.
-        showStatus(WAITING, true);
-        setTimeout(() => { if ($('status').textContent === WAITING) showStatus(); }, WAITING_SHOWN);
-        return;
-      }
       session.ready = true;
       showStatus();
     } else {

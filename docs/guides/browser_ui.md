@@ -33,7 +33,7 @@ Then open `https://mypc.example.ts.net`.
   problems that its page reports. No line at all means that the device never reached this computer.
 - Sessions and calibrations stay in each browser. Move sessions with **Save to file**.
 - One live view works at a time. Starting another stops the first.
-  A phone's 3D photo does not: the phone asks you to press **Stop** on the computer, and the computer says that a phone is waiting.
+  3D photos on phones do not stop it: they use a second copy of the model, which needs a little more graphics memory.
 - There is no login. Anyone your tailnet's rules let reach this computer can use the page. Do not use
   Tailscale Funnel, which would open it to the internet.
 

@@ -85,3 +85,16 @@ def test_the_server_checks_requests():
     assert "Could not find" in ask(size=[0.3, 0.1]).json()["error"]
     for wrong in ({"size": [1]}, {"size": None}, {"focals": []}, {"focals": [1]}, {"corners": [[1]]}, {"pictures": []}):
         assert ask(**wrong).status_code == 400, wrong
+
+
+def test_corners_touched_a_little_off():
+    """A finger misses by a few pixels, and a card's corners are rounded."""
+    first, places = card_scene(0)
+    second, others = card_scene(0.08, tilt=6, turn=13, seed=1)
+    found = measure_base([in_colour(first)], CARD, [609])[0]["corners"]
+    random = np.random.default_rng(3)
+    for miss in (4, 7):
+        touched = np.array(found) + random.choice([-1, 1], (4, 2)) * miss
+        replies = measure_base([in_colour(first), in_colour(second)], CARD, [609, 609], [touched.tolist(), None])
+        views = [View.from_dict(reply["camera"]) for reply in replies]
+        assert np.abs(np.array(heights(views, [places, others])) - [top for *_, top in BLOCKS]).max() < 0.002, miss

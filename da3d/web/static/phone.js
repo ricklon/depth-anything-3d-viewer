@@ -36,7 +36,7 @@ export class PhoneLayout {
     $('bar-more').onclick = () => $('more').showModal();
     $('bar-main').onclick = () => this.#press(this.guide.main);
     $('bar-side').onclick = () => this.#press(this.count ? { act: 'uncount' } : this.guide.side);
-    [...$('guide-pictures').children].forEach((button, index) => { button.onclick = () => pair().show(index); });
+    $('guide-pictures').querySelectorAll('button').forEach((button, index) => { button.onclick = () => pair().show(index); });
     this.timed = localStorage.getItem('timer') !== 'off';
     this.count = null; // While counting down: what to do after it, and the seconds left.
     $('timer').onclick = () => {
@@ -139,10 +139,11 @@ export class PhoneLayout {
     $('bar-main').classList.toggle('go', main.act !== 'stop');
     $('bar-side').textContent = side?.label ?? '';
     $('bar-side').classList.toggle('none', !side);
-    [...$('guide-pictures').children].forEach((button, index) => {
+    // Only to compare the pictures, so not before both are taken.
+    $('guide-pictures').hidden = !pair.hasPicture(1) || Boolean(pair.live);
+    $('guide-pictures').querySelectorAll('button').forEach((button, index) => {
       button.ariaPressed = String(pair.shown === index);
       button.disabled = !pair.hasPicture(index);
-      button.textContent = index && pair.live ? 'Live' : index + 1;
     });
   }
 }

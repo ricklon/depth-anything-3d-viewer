@@ -33,7 +33,7 @@ export function nextStep(state) {
     const index = live || state.setup || marked[0] < 4 ? 0 : 1;
     const count = marked[index];
     if (count < 4 && (index === 0 || second)) {
-      const text = base ? `${count ? 'Now its other corners.' : `The ${base} was not found. Touch its 4 corners, or start again with all of it in view.`}`
+      const text = base ? `${count ? 'Now its other corners. Rounded is fine.' : `The ${base} was not found. Touch its 4 corners, going around it. Rounded corners are fine. Or start again with all of it in view.`}`
         : count ? 'Now the other corners of the same block.'
         : index ? 'Mark the same block as in picture 1, starting at the same corner.'
           : 'Touch a corner of a block of bare squares. Drag to aim, then lift. Pinch to zoom in.';
@@ -80,7 +80,7 @@ export function nextStep(state) {
   const text = state.notice || (state.mode === 'hand' ? 'Touch any spot, then find it in picture 2.'
     : state.finding ? `${state.captured ? 'Got it. ' : ''}Looking for points to measure…`
       : state.scan ? `Scanned: ${state.scan}. Touch it to read a height.`
-        : state.captured ? 'Got it. Touch a corner or mark to measure its height.' : 'Touch a corner or mark to measure its height.');
+        : `${state.captured ? 'Got it. ' : ''}Touch a corner or mark on picture 1 to measure its height. Picture 2 is only for checking.`);
   return step(state.scan ? 5 : 4, state.scan ? 'Measure or export' : 'Measure', text,
     state.scan ? key('Export', 'export') : key('Scan object', 'scan'),
     results ?? (running ? key('Keep sliding', 'slide') : null));

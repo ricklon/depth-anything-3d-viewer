@@ -47,8 +47,6 @@ INPUT_SIZES = (280, 392, 518)
 MAX_OUTLINE = 5000
 MAX_TRACKED = 40  # Points followed in a live picture; more would make it lag.
 CLOSE_REPLACED = 4001
-CLOSE_BUSY = 4002
-STALLED = 10  # Seconds without a frame, after which a live view no longer keeps photos out.
 CLOSE_FORBIDDEN = 4003
 
 SECURITY_HEADERS = {
@@ -70,6 +68,8 @@ class DepthService:
         self._lock = threading.Lock()
         self._estimator = None
         self._metric = None
+        self._photo_lock = threading.Lock()
+        self._photo = None  # Another model, for single pictures: (metric, estimator).
 
     def start(self, metric: bool, input_size: int) -> None:
         """Load the requested model if needed and forget any earlier video."""
@@ -90,6 +90,26 @@ class DepthService:
             prediction = self._estimator.infer_depth(frame)
             infer_ms = (time.perf_counter() - began) * 1000
         return encode_depth(prediction, infer_ms, sequence)
+
+    def start_photo(self, metric: bool) -> None:
+        """Load the photo model if needed. It leaves the live one alone."""
+        with self._photo_lock:
+            if self._photo is None or self._photo[0] != metric:
+                self._photo = None
+                self._photo = (metric, self._load_estimator(metric))
+
+    def infer_photo(self, jpeg: bytes, metric: bool, input_size: int) -> bytes:
+        frame = cv2.cvtColor(_decode_frame(jpeg), cv2.COLOR_BGR2RGB)
+        with self._photo_lock:
+            if self._photo is None or self._photo[0] != metric:
+                raise ValueError("Send a start message before frames")
+            estimator = self._photo[1]
+            estimator.input_size = input_size
+            estimator.reset()  # A photo is not part of a video.
+            began = time.perf_counter()
+            prediction = estimator.infer_depth(frame)
+            infer_ms = (time.perf_counter() - began) * 1000
+        return encode_depth(prediction, infer_ms, 0)
 
 
 def _parse_start(text: str) -> tuple[bool, int]:
@@ -323,7 +343,6 @@ def create_app(
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts, www_redirect=False)
     service = DepthService(load_estimator)
     active: WebSocket | None = None
-    live_until = 0.0  # Until when the active page counts as a live view.
     scanning = asyncio.Lock()
     made: bytes | None = None  # The last lithophane, kept until the app stops.
 
@@ -583,26 +602,43 @@ def create_app(
             "Content-Disposition": 'attachment; filename="da3d-lithophane.zip"',
         })
 
+    async def photo_socket(websocket: WebSocket) -> None:
+        """Each picture on its own, with a model of its own, so that photos and a live view can share the computer."""
+        metric, input_size = False, 0
+        try:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                try:
+                    if message.get("text") is not None:
+                        metric, input_size = _parse_start(message["text"])
+                        await asyncio.to_thread(service.start_photo, metric)
+                        await websocket.send_json({"type": "ready"})
+                    else:
+                        result = await asyncio.to_thread(service.infer_photo, message["bytes"], metric, input_size)
+                        await websocket.send_bytes(result)
+                except (WebSocketDisconnect, RuntimeError):
+                    break
+                except Exception as error:
+                    await websocket.send_json({"type": "error", "message": str(error)})
+        except (WebSocketDisconnect, RuntimeError):
+            pass  # The page closed while a reply was on its way.
+
     @app.websocket("/ws")
     async def depth_socket(websocket: WebSocket, photo: bool = False) -> None:
-        """photo is for a page that wants the depth of one picture. It does not stop a live view."""
-        nonlocal active, live_until
+        """photo is for a page that wants the depth of one picture at a time. It does not stop a live view."""
+        nonlocal active
         await websocket.accept()
         if not _same_origin(websocket):
             await websocket.close(CLOSE_FORBIDDEN)
             return
 
-        if photo and active is not None and time.monotonic() < live_until:
-            await websocket.close(CLOSE_BUSY)
-            try:  # So that whoever is at the computer knows why.
-                await active.send_json({"type": "waiting"})
-            except (RuntimeError, WebSocketDisconnect):
-                pass
-            return
+        if photo:
+            return await photo_socket(websocket)
 
         # The model keeps a history of one video, so only one page can use it.
         previous, active = active, websocket
-        live_until = 0.0 if photo else time.monotonic() + STALLED
         if previous is not None:
             try:
                 await previous.close(CLOSE_REPLACED)
@@ -615,8 +651,6 @@ def create_app(
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect" or active is not websocket:
                     break
-                if not photo:
-                    live_until = float("inf")  # Loading a model can take long.
                 try:
                     if message.get("text") is not None:
                         metric, input_size = _parse_start(message["text"])
@@ -636,9 +670,6 @@ def create_app(
                     await websocket.send_json({"type": "error", "message": str(error)})
                 except Exception as error:
                     await websocket.send_json({"type": "error", "message": str(error)})
-                finally:
-                    if active is websocket and not photo:
-                        live_until = time.monotonic() + STALLED
         except (WebSocketDisconnect, RuntimeError):
             pass  # The page closed while a reply was on its way.
         finally:

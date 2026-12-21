@@ -14,6 +14,7 @@ MIN_UPRIGHT = 0.7  # Cosine of 45 degrees. From lower down, a square looks like 
 CORNER_PIXELS = 0.25  # How well a corner is found.
 MATCH_PIXELS = 0.6  # How well the rest of the two pictures can be matched.
 MIN_SHARE = 0.01  # Of the picture. The known focal length rules out other shapes of any size.
+TAP_REACH = 12  # Pixels at 640 wide, from a touched corner to the edges, as a finger may miss.
 MATCH_RATIO = 0.75
 MAX_MATCHES = 400
 MIN_MATCHES = 12
@@ -60,7 +61,7 @@ def _see(picture, size, focal, corners=None, like=None) -> tuple[np.ndarray, np.
     by_hand = corners is not None
     best = None
     for outline in [np.asarray(corners, float)] if by_hand else _outlines(gray, MIN_SHARE):
-        sharp = _sharpen_corners(gray, outline.astype(float), (5 if by_hand else 4) * longer / 640)
+        sharp = _sharpen_corners(gray, outline.astype(float), (TAP_REACH if by_hand else 4) * longer / 640)
         if sharp is None or np.abs(sharp - outline).max() > 0.03 * longer:
             if not by_hand:
                 continue

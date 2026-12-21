@@ -25,6 +25,8 @@
 .phone #guide { flex-basis: 100%; display: flex; align-items: center; gap: 10px; min-height: 46px; }
 .phone #guide h2 { flex: 1; font-size: 20px; font-weight: 700; }
 .phone #guide-pictures button { min-width: 44px; font-size: 16px; }
+.phone #guide-pictures .label { align-self: center; padding: 0 6px; font-size: 13px; font-weight: 700; }
+#guide-pictures[hidden] { display: none; }
 .phone .panel-form p { min-height: 2.9em; }
 .phone #guide-live { flex-basis: 100%; }
 .phone #guide-live:has([hidden]) { display: none; }
